@@ -10,6 +10,38 @@ const puppeteer = require("puppeteer-core");
 const mime = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
   ".wasm": "application/wasm", ".css": "text/css" };
 
+async function checkOverlay(page, expanded) {
+  await page.waitForFunction(wide => {
+    const viewer = document.getElementById("viewer");
+    const video = document.getElementById("preview");
+    const overlay = document.getElementById("boxes");
+    const area = overlay.getBoundingClientRect();
+    const image = video.getBoundingClientRect();
+    const near = (a, b) => Math.abs(a - b) <= 1.5;
+    if (viewer.classList.contains("expanded") !== wide || !video.playsInline ||
+        document.fullscreenElement === video || (!wide && document.fullscreenElement) ||
+        (!wide && area.width >= window.innerWidth) || !area.height ||
+        !near(area.height, area.width * video.videoHeight / video.videoWidth) ||
+        !["left", "top", "width", "height"].every(key => near(area[key], image[key]))) return false;
+    const boxes = [...overlay.querySelectorAll(".object-box")];
+    const fills = [...document.querySelectorAll("#scores .fill")];
+    if (boxes.length < 2 || new Set(fills.map(fill => getComputedStyle(fill).backgroundColor)).size !== 7) return false;
+    return boxes.length === objects.length && boxes.every((box, i) => {
+      const obj = objects[i];
+      const rect = box.getBoundingClientRect();
+      const border = getComputedStyle(box);
+      const tag = box.nextElementSibling;
+      return near(rect.left, area.left + obj.left * area.width) &&
+        near(rect.top, area.top + obj.top * area.height) &&
+        near(rect.right, area.left + obj.right * area.width) &&
+        near(rect.bottom, area.top + obj.bottom * area.height) &&
+        parseFloat(border.borderLeftWidth) >= 1 &&
+        border.borderLeftColor === getComputedStyle(fills[obj.index]).backgroundColor &&
+        border.borderLeftColor === getComputedStyle(tag).borderLeftColor;
+    });
+  }, { timeout: 15000 }, expanded);
+}
+
 async function main() {
   const root = path.resolve("dist");
   const server = http.createServer((request, response) => {
@@ -74,6 +106,15 @@ async function main() {
     await page.waitForFunction(() => document.querySelectorAll(".object-box").length >= 2, { timeout: 75000 });
     assert.ok(sawWorker, "WASM inference should create a Web Worker");
 
+    await checkOverlay(page, false);
+    await page.click("#expand");
+    await checkOverlay(page, true);
+    await page.setViewport({ width: 844, height: 390, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await checkOverlay(page, true);
+    await page.click("#expand");
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await checkOverlay(page, false);
+
     // Delay one result after a real inference to reproduce a slow phone, then count
     // video frames presented while detection is still busy.
     await page.evaluate(() => {
@@ -110,6 +151,21 @@ async function main() {
     assert.equal(sample.covered, false, "live video must remain visible during inference");
     assert.equal(sample.rows, 7);
 
+    await page.click("#teach");
+    await page.waitForSelector("#review[open]");
+    const corrected = await page.evaluate(() => {
+      if (byId("sample-object").options.length < 2) throw Error("Missing sample selection");
+      const first = snapshot.items[0];
+      // Assign a deliberately different label, exclusively inside the test browser.
+      return { label: (first.index + 1) % materials.length, center: (first.left + first.right) / 2 };
+    });
+    await page.select("#sample-label", String(corrected.label));
+    await page.click("#save-example");
+    await page.waitForFunction(({label, center}) =>
+      byId("example-status").textContent.startsWith("1 mẫu") && !byId("review").open &&
+      objects?.some(o => o.index === label && Math.abs((o.left + o.right) / 2 - center) < 0.08),
+      {timeout: 45000}, corrected);
+
     await page.evaluate(async () => {
       const file = document.getElementById("file");
       const transfer = new DataTransfer();
@@ -120,8 +176,34 @@ async function main() {
     await page.waitForFunction(() => document.getElementById("mode").textContent === "Video" &&
       document.querySelectorAll(".object-box").length >= 2 && document.getElementById("preview").currentTime > 0,
       { timeout: 45000 });
+    await page.waitForFunction(({label, center}) => objects?.some(o =>
+      o.index === label && Math.abs((o.left + o.right) / 2 - center) < 0.08), {timeout: 20000}, corrected);
+    await checkOverlay(page, false);
+    await page.evaluate(() => {
+      // Emulate mobile browsers that reserve native fullscreen for video alone.
+      byId("viewer").requestFullscreen = () => Promise.reject(new Error("Unavailable"));
+    });
+    await page.click("#expand");
+    await checkOverlay(page, true);
+    assert.ok(await page.evaluate(() => !document.fullscreenElement));
+    await page.click("#expand");
+    await checkOverlay(page, false);
     await page.click("#stop");
     await page.waitForFunction(() => document.getElementById("preview").hidden && !document.querySelector(".object-box"));
+    await page.reload();
+    await page.waitForFunction(() => byId("example-status").textContent.startsWith("1 mẫu"));
+    assert.ok(await page.evaluate(label => {
+      const feature = examples[0].feature;
+      const other = (label + 1) % materials.length;
+      const base = { index: other, score: 1, values: materials.map((_, i) => i === other ? 1 : 0) };
+      const similar = new Float32Array(feature);
+      similar[0] += 0.02;
+      const norm = Math.hypot(...similar);
+      for (let i = 0; i < similar.length; i++) similar[i] /= norm;
+      return applyExamples({...base, feature: similar}).index === label &&
+        applyExamples({...base, feature: Float32Array.from(feature, x => -x)}).index === other;
+    }, corrected.label));
+    console.log("Inline, expanded, rotation, fallback, colored boxes and confirmed learning across video and reload passed.");
     console.log("Mobile preview check passed:", JSON.stringify(sample), "File playback and source cleanup passed.");
   } finally {
     try { await browser?.close(); }

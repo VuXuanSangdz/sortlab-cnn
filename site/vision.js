@@ -110,7 +110,13 @@ async function detectObjects(models, frame, detectorContext, materialContext, is
       throw new Error("Sai điểm phân loại vật liệu.");
     }
     const score = Math.max(...values);
-    objects.push({ ...box, values, score, index: values.indexOf(score) });
+    const raw = result.sortlab_features.data;
+    const feature = new Float32Array(raw.length);
+    let squared = 0;
+    for (const value of raw) squared += value * value;
+    const norm = Math.sqrt(squared);
+    if (norm > 0) for (let j = 0; j < raw.length; j++) feature[j] = raw[j] / norm;
+    objects.push({ ...box, values, score, index: values.indexOf(score), feature });
   }
   return objects;
 }

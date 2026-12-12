@@ -16,7 +16,7 @@ async function main() {
   ort.env.wasm.wasmBinary = fs.readFileSync(path.join(assets, "ort-wasm-simd-threaded.wasm"));
   const graph = name => ort.InferenceSession.create(fs.readFileSync(path.join(assets, name)), { executionProviders: ["wasm"] });
   const detector = await graph("detector.onnx");
-  const classifier = await graph("model.onnx");
+  const classifier = await graph("material-features-v1.onnx");
   try {
     const vision = vm.runInNewContext(fs.readFileSync("site/vision.js", "utf8") +
       "\n;({detectObjects, materials})",
@@ -38,6 +38,8 @@ async function main() {
     assert.ok(objects.some(obj => (obj.left + obj.right) / 2 > 0.5), "right-hand object");
     for (const obj of objects) {
       assert.equal(obj.values.length, 7);
+      assert.ok(obj.feature.length >= 16 && obj.feature.length <= 8192);
+      assert.ok(Math.abs(obj.feature.reduce((n, v) => n + v*v, 0) - 1) < 0.001);
       assert.ok(obj.left >= 0 && obj.right <= 1 && obj.top >= 0 && obj.bottom <= 1);
     }
     console.log("Multiple objects, seven scores and frame coordinates verified.");

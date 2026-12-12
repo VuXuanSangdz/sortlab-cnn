@@ -19,3 +19,11 @@ Bộ phân loại dùng trọng số [iAny Waste v1](https://huggingface.co/seng
 Ngưỡng 65% là mặc định của giao diện. Khi điểm cao nhất thấp hơn ngưỡng, khung có nét đứt và nhãn được đánh dấu hỏi. Cần đánh giá riêng trên video thực tế có nhãn để báo cáo độ chính xác cho địa điểm sử dụng.
 
 Ứng dụng chạy suy luận bằng [ONNX Runtime Web](https://onnxruntime.ai/docs/get-started/with-javascript/web.html), được phân phối theo [giấy phép MIT](https://github.com/microsoft/onnxruntime/blob/v1.22.0/LICENSE).
+
+## Chế độ xem và học từ ví dụ
+
+Camera mở trong trang. Nút **Toàn màn hình** phóng to toàn bộ khung xem, gồm video, nhãn và đường viền. **Thu nhỏ** trở về bố cục ban đầu. Trên trình duyệt thiếu Fullscreen API cho phần tử HTML, ứng dụng phóng to trong vùng hiển thị của trang.
+
+Chọn **Học từ khung này**, kiểm tra ảnh cắt của từng vật, chọn nhãn đúng rồi nhấn **Xác nhận và học**. Với cùng trình duyệt và địa chỉ website, các lần nhận dạng sau dùng các ví dụ đã lưu để điều chỉnh điểm phân loại trong bảy nhóm hiện có. Mỗi nhóm giữ 24 ví dụ mới nhất. Xóa dữ liệu trang sẽ xóa các ví dụ. Chỉ vector đặc trưng và nhãn được lưu trong IndexedDB trên thiết bị.
+
+Bản dựng thêm một đầu ra đặc trưng ngay trước lớp phân loại cuối vào đồ thị ONNX của iAny. Trọng số gốc được giữ nguyên. Với mỗi vùng YOLO tìm được, hệ thống chuẩn hóa vector và tìm ví dụ gần nhất theo độ tương đồng cosine cho từng nhóm. Điểm CNN được kết hợp với nhãn của ví dụ gần khi độ tương đồng lớn hơn 0,80. Ảnh có nhiều nhãn gần nhau được giảm trọng số học. Đây là học có giám sát từ ví dụ tại thiết bị, áp dụng cho bước phân loại vật liệu.

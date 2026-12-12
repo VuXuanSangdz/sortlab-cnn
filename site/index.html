@@ -9,7 +9,9 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="assets/ort.wasm.min.js"></script>
   <script defer src="vision.js"></script>
+  <script defer src="learning.js"></script>
   <script defer src="app.js"></script>
+  <script defer src="viewer.js"></script>
 </head>
 <body>
   <header>
@@ -29,20 +31,40 @@
           <h2 id="sourceTitle">Nguồn hình ảnh</h2>
           <span id="mode" class="mode">Đang chờ</span>
         </div>
-        <div class="preview" id="stage">
-          <div id="placeholder">
-            <div class="target" aria-hidden="true"></div>
-            <strong>Chọn camera hoặc video</strong>
-            <p>Đặt các vật trong tầm nhìn của camera.</p>
+        <div id="viewer">
+          <div class="viewer-space">
+            <div class="preview" id="stage">
+              <div id="placeholder">
+                <div class="target" aria-hidden="true"></div>
+                <strong>Chọn camera hoặc video</strong>
+                <p>Đặt các vật trong tầm nhìn của camera.</p>
+              </div>
+              <video id="preview" aria-label="Khung hình phân loại" muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback controlslist="nofullscreen noremoteplayback" hidden></video>
+              <div id="boxes" aria-label="Các vật phát hiện"></div>
+            </div>
           </div>
-          <video id="preview" aria-label="Khung hình phân loại" muted playsinline hidden></video>
-
-          <div id="boxes" aria-label="Các vật phát hiện"></div>
-        </div>
-        <div id="playback" hidden>
-          <button type="button" id="play">Phát</button>
-          <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Vị trí trong video">
-          <output id="position" for="seek">0:00</output>
+          <div class="viewer-tools">
+            <button id="expand" type="button" aria-pressed="false" disabled>Toàn màn hình</button>
+            <button id="teach" type="button" disabled>Học từ khung này</button>
+          </div>
+          <div id="playback" hidden>
+            <button type="button" id="play">Phát</button>
+            <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Vị trí trong video">
+            <output id="position" for="seek">0:00</output>
+          </div>
+          <dialog id="review" aria-labelledby="review-title">
+            <h2 id="review-title">Dạy máy nhận dạng</h2>
+            <label for="sample-object">Vật trong khung đã chụp</label>
+            <select id="sample-object"></select>
+            <canvas id="sample-crop" width="320" height="180" aria-label="Ảnh vùng vật đang chọn"></canvas>
+            <label for="sample-label">Nhãn chính xác</label>
+            <select id="sample-label"></select>
+            <p id="sample-message" role="status">Chọn đúng loại rác trước khi lưu mẫu.</p>
+            <div class="actions">
+              <button type="button" id="save-example">Xác nhận và học</button>
+              <button type="button" id="close-review">Đóng</button>
+            </div>
+          </dialog>
         </div>
         <div class="actions">
           <button type="button" id="camera">Bật camera</button>
@@ -50,6 +72,7 @@
           <button type="button" id="stop" disabled>Dừng</button>
           <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
         </div>
+        <p id="example-status" role="status">Mẫu học được lưu trong trình duyệt trên thiết bị này.</p>
         <p id="status" role="status">Khung hình được xử lý trong trình duyệt.</p>
       </section>
 
@@ -86,7 +109,7 @@
 
     <details id="model">
       <summary>Thông tin mô hình</summary>
-      <p><a href="https://huggingface.co/Jeremy341/MIRA-AI">MIRA YOLO11n EXP-019</a> tìm các vùng chứa rác trên toàn khung hình. Mỗi vùng được đưa qua MobileNetV2 để phân loại vào bảy nhóm. Khung nét đứt biểu thị dự đoán dưới ngưỡng. Điểm dự đoán thể hiện đầu ra của mô hình. Hiệu năng ngoài thực tế phụ thuộc vào ánh sáng, nền và mẫu vật.</p>
+      <p><a href="https://huggingface.co/Jeremy341/MIRA-AI">MIRA YOLO11n EXP-019</a> tìm các vùng chứa rác trên toàn khung hình. Mỗi vùng được đưa qua MobileNetV2 để phân loại vào bảy nhóm. Khung nét đứt biểu thị dự đoán dưới ngưỡng. Điểm dự đoán kết hợp đầu ra của mô hình và độ tương đồng với các mẫu đã xác nhận. Mỗi nhóm giữ tối đa 24 mẫu gần nhất trên thiết bị, chỉ lưu đặc trưng ảnh và nhãn. Hiệu năng ngoài thực tế phụ thuộc vào ánh sáng, nền và mẫu vật.</p>
       <p>Mô hình phân loại do iAny (E-KHMER Technology) công bố theo CC BY 4.0, huấn luyện trên TrashNet, Drinking Waste Classification và Waste Classification Data. <a href="https://huggingface.co/sengtha/iany-waste-v1">Hồ sơ mô hình</a> · <a href="https://github.com/garythung/trashnet">TrashNet</a> · <a href="https://creativecommons.org/licenses/by/4.0/">Giấy phép mô hình</a></p>
     </details>
   </main>

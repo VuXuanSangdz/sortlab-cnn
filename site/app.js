@@ -6,8 +6,9 @@ const fileInput = byId("file");
 const threshold = byId("threshold");
 const labels = materials.map(material => material.name);
 const historyLimit = 600;
-const frame = document.createElement("canvas");
-const frameContext = frame.getContext("2d");
+let frame = document.createElement("canvas");
+let resultFrame = document.createElement("canvas");
+let canLearn = false;
 const detectorContext = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
 const materialCanvas = document.createElement("canvas");
 materialCanvas.width = materialCanvas.height = 224;
@@ -48,6 +49,7 @@ function renderScores() {
   const cutoff = Number(threshold.value) / 100;
   byId("cutoff").textContent = percent(cutoff);
   const peaks = materials.map(() => 0);
+  byId("teach").disabled = !canLearn || !objects?.length;
   const marks = byId("boxes");
   let markIndex = 0;
   let accepted = 0;
@@ -97,7 +99,8 @@ function recordSample(source, frameTime) {
   const timestamp = new Date();
   for (const object of objects) {
     history.push({
-      ...object, name: materials[object.index].name,
+      left: object.left, top: object.top, right: object.right, bottom: object.bottom,
+      score: object.score, values: object.values, name: materials[object.index].name,
       accepted: object.score >= Number(threshold.value) / 100,
       timestamp, mode: source.file ? "Video" : "Camera",
       videoSecond: source.file ? frameTime : null, cutoff: Number(threshold.value)
@@ -150,6 +153,8 @@ function exportCsv() {
 function stop(message = "Đã dừng nguồn hình ảnh.") {
   const previous = active;
   active = null;
+  closeViewer();
+  byId("expand").disabled = true;
   clearTimeout(analysisTimer);
   analysisTimer = null;
   previous?.stream?.getTracks().forEach(track => track.stop());
@@ -184,7 +189,7 @@ function loadModel() {
       }
       const detector = await load("detector.onnx");
       try {
-        return { detector, classifier: await load("model.onnx") };
+        return { detector, classifier: await load("material-features-v1.onnx") };
       } catch (error) {
         await detector.release();
         throw error;
@@ -212,6 +217,8 @@ async function start(file) {
   stop();
   const source = { file, lastFrame: -1, lastLog: -Infinity, revision: 0 };
   active = source;
+  video.playsInline = true;
+  video.muted = true;
   byId("mode").textContent = file ? "Video" : "Camera";
   byId("stop").disabled = false;
   try {
@@ -240,6 +247,7 @@ async function start(file) {
       video.srcObject = stream;
     }
 
+    byId("expand").disabled = false;
     video.hidden = false;
     byId("placeholder").hidden = true;
     byId("status").textContent = "Đang tải mô hình CNN…";
@@ -310,10 +318,11 @@ async function classify() {
       frame.width = width;
       frame.height = height;
     }
-    frameContext.drawImage(video, 0, 0, width, height);
+    frame.getContext("2d").drawImage(video, 0, 0, width, height);
     const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent);
     if (!isCurrent()) return;
-    objects = result;
+    objects = result.map(object => applyExamples(object));
+    [frame, resultFrame] = [resultFrame, frame];
     renderScores();
     recordSample(source, frameTime);
   } catch (error) {

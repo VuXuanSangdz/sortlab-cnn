@@ -1,0 +1,141 @@
+"use strict";
+
+const viewer = byId("viewer");
+const room = viewer.querySelector(".viewer-space");
+const review = byId("review");
+let snapshot = null;
+
+function fullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement;
+}
+
+function showExpanded(expanded) {
+  viewer.classList.toggle("expanded", expanded);
+  document.documentElement.classList.toggle("viewer-open", expanded);
+  byId("expand").setAttribute("aria-pressed", String(expanded));
+  byId("expand").textContent = expanded ? "Thu nhỏ" : "Toàn màn hình";
+  if (expanded) fitViewer();
+}
+
+function fitViewer() {
+  if (viewer.classList.contains("expanded")) {
+    viewer.style.setProperty("--room", room.clientHeight + "px");
+  }
+}
+new ResizeObserver(fitViewer).observe(room);
+
+function exitExpanded() {
+  showExpanded(false);
+  if (fullscreenElement() === viewer) {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) Promise.resolve(exit.call(document)).catch(() => {});
+  }
+}
+
+function closeViewer() {
+  if (review.open) review.close();
+  exitExpanded();
+}
+
+byId("expand").addEventListener("click", async () => {
+  if (viewer.classList.contains("expanded")) {
+    exitExpanded();
+    return;
+  }
+  showExpanded(true);
+  // Some mobile browsers only implement native fullscreen for video. Keep the
+  // CSS expanded view in those browsers, so the video and boxes stay together.
+  const request = viewer.requestFullscreen || viewer.webkitRequestFullscreen;
+  if (request) {
+    try {
+      await request.call(viewer);
+      if (!viewer.classList.contains("expanded") && fullscreenElement() === viewer) exitExpanded();
+    } catch { /* The viewport-sized view is already active. */ }
+  }
+});
+for (const event of ["fullscreenchange", "webkitfullscreenchange"]) {
+  document.addEventListener(event, () => {
+    if (!fullscreenElement()) showExpanded(false);
+  });
+}
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !review.open && viewer.classList.contains("expanded")) exitExpanded();
+});
+video.addEventListener("webkitbeginfullscreen", () => {
+  if (video.webkitSetPresentationMode) video.webkitSetPresentationMode("inline");
+  else video.webkitExitFullscreen?.();
+});
+
+function exampleStatus() {
+  byId("example-status").textContent = examples.length + " mẫu đã học trên thiết bị này.";
+}
+async function refreshExamples() {
+  try {
+    await readExamples();
+    canLearn = true;
+    exampleStatus();
+  } catch (error) {
+    canLearn = false;
+    byId("example-status").textContent = "Trình duyệt chưa cho phép lưu mẫu trên thiết bị.";
+    console.error(error);
+  }
+  renderScores();
+}
+for (const [index, material] of materials.entries()) {
+  byId("sample-label").add(new Option(material.name, String(index)));
+}
+
+function previewExample() {
+  const obj = snapshot.items[Number(byId("sample-object").value)];
+  const image = snapshot.image;
+  const crop = byId("sample-crop");
+  const context = crop.getContext("2d");
+  const w = (obj.right - obj.left) * image.width;
+  const h = (obj.bottom - obj.top) * image.height;
+  const scale = Math.min(crop.width / w, crop.height / h);
+  context.clearRect(0, 0, crop.width, crop.height);
+  context.drawImage(image, obj.left * image.width, obj.top * image.height, w, h,
+    (crop.width - w * scale) / 2, (crop.height - h * scale) / 2, w * scale, h * scale);
+  byId("sample-label").value = String(obj.index);
+}
+
+byId("teach").addEventListener("click", () => {
+  if (!objects?.length || !canLearn) return;
+  const image = document.createElement("canvas");
+  image.width = resultFrame.width;
+  image.height = resultFrame.height;
+  image.getContext("2d").drawImage(resultFrame, 0, 0);
+  snapshot = { image, items: objects.slice() };
+  const options = snapshot.items.map((obj, i) =>
+    new Option("Vật " + (i + 1) + " · " + materials[obj.index].name + " " + percent(obj.score), String(i)));
+  byId("sample-object").replaceChildren(...options);
+  byId("sample-message").textContent = "Chọn đúng loại rác trước khi lưu mẫu.";
+  previewExample();
+  review.showModal();
+});
+byId("sample-object").addEventListener("change", previewExample);
+byId("close-review").addEventListener("click", () => review.close());
+review.addEventListener("close", () => { snapshot = null; });
+byId("save-example").addEventListener("click", async () => {
+  if (!snapshot) return;
+  const current = snapshot;
+  const selected = current.items[Number(byId("sample-object").value)];
+  const label = Number(byId("sample-label").value);
+  const button = byId("save-example");
+  button.disabled = true;
+  try {
+    await teachExample(selected.feature, label);
+    if (snapshot === current && review.open) review.close();
+    exampleStatus();
+    resetFrame();
+  } catch (error) {
+    byId("sample-message").textContent = "Chưa lưu được mẫu. Kiểm tra dung lượng hoặc quyền lưu trữ rồi thử lại.";
+    console.error(error);
+  } finally {
+    button.disabled = false;
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshExamples();
+});
+refreshExamples();
