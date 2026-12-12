@@ -4,76 +4,103 @@ const byId = id => document.getElementById(id);
 const video = byId("preview");
 const fileInput = byId("file");
 const threshold = byId("threshold");
-const labels = ["Lon kim loại", "Thủy tinh", "Hữu cơ", "Rác khác", "Giấy", "Chai nhựa", "Nhựa khác"];
-const size = 224;
+const labels = materials.map(material => material.name);
 const historyLimit = 600;
-const canvas = document.createElement("canvas");
-canvas.width = canvas.height = size;
-const context = canvas.getContext("2d", { willReadFrequently: true });
+const frame = document.createElement("canvas");
+const frameContext = frame.getContext("2d");
+const detectorContext = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+const materialCanvas = document.createElement("canvas");
+materialCanvas.width = materialCanvas.height = 224;
+const materialContext = materialCanvas.getContext("2d", { willReadFrequently: true });
+const image = byId("image");
+const imageContext = image.getContext("2d");
 const percent = value => Math.round(value * 100) + "%";
 const timeFormat = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 let active = null;
 let sessionPromise;
-let scores = null;
+let objects = null;
 let busy = false;
 let totalSamples = 0;
 const history = [];
 
-const rows = labels.map(label => {
+const rows = materials.map(({ name, color }) => {
   const row = document.createElement("li");
-  const name = document.createElement("span");
-  const meter = document.createElement("meter");
+  const label = document.createElement("span");
+  const track = document.createElement("span");
+  const fill = document.createElement("span");
   const value = document.createElement("span");
-  name.textContent = label;
+  row.style.setProperty("--material", color);
+  label.textContent = name;
+  track.className = "track";
+  fill.className = "fill";
   value.className = "score";
-  meter.min = 0;
-  meter.max = 1;
-  meter.setAttribute("aria-label", "Điểm dự đoán cho " + label);
-  row.append(name, meter, value);
+  track.setAttribute("role", "meter");
+  track.setAttribute("aria-label", name);
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  track.append(fill);
+  row.append(label, track, value);
   byId("scores").append(row);
-  return { meter, value };
+  return { track, fill, value };
 });
 
-function prediction(values) {
-  const score = Math.max(...values);
-  return {
-    score,
-    name: labels[values.indexOf(score)],
-    accepted: score >= Number(threshold.value) / 100
-  };
-}
-
 function renderScores() {
-  byId("cutoff").textContent = threshold.value + "%";
-  for (const [index, { meter, value }] of rows.entries()) {
-    meter.value = scores?.[index] ?? 0;
-    value.textContent = scores ? percent(scores[index]) : "—";
+  const cutoff = Number(threshold.value) / 100;
+  byId("cutoff").textContent = percent(cutoff);
+  const peaks = materials.map(() => 0);
+  const marks = [];
+  let accepted = 0;
+  for (const object of objects ?? []) {
+    const { index, score, left, top, right, bottom } = object;
+    const material = materials[index];
+    const certain = score >= cutoff;
+    if (certain) accepted++;
+    peaks[index] = Math.max(peaks[index], score);
+    const box = document.createElement("div");
+    box.className = certain ? "object-box" : "object-box uncertain";
+    box.style.setProperty("--material", material.color);
+    box.style.left = left * 100 + "%";
+    box.style.top = top * 100 + "%";
+    box.style.width = (right - left) * 100 + "%";
+    box.style.height = (bottom - top) * 100 + "%";
+    const tag = document.createElement("span");
+    tag.className = "object-tag";
+    tag.style.setProperty("--material", material.color);
+    if (left < 0.5) tag.style.left = box.style.left;
+    else tag.style.right = (1 - right) * 100 + "%";
+    tag.style.top = "min(" + box.style.top + ", calc(100% - 1.5rem))";
+    tag.textContent = material.name + " " + percent(score) + (certain ? "" : " ?");
+    marks.push(box, tag);
   }
-  if (!scores) {
-    byId("label").textContent = "Chờ khung hình";
-    byId("confidence").textContent = "—";
-    return;
-  }
-  const { score, name, accepted } = prediction(scores);
-  byId("label").textContent = accepted ? name : "Chưa chắc chắn";
-  byId("confidence").textContent = accepted ? "Điểm " + percent(score) : name + " · " + percent(score);
+  byId("boxes").replaceChildren(...marks);
+  rows.forEach(({ track, fill, value }, index) => {
+    const amount = percent(peaks[index]);
+    fill.style.width = amount;
+    value.textContent = objects ? amount : "—";
+    track.setAttribute("aria-valuenow", String(Math.round(peaks[index] * 100)));
+  });
+  byId("label").textContent = objects ? objects.length + " vật được phát hiện" : "Chờ khung hình";
+  byId("confidence").textContent = objects?.length
+    ? accepted + " vật đạt ngưỡng · " + (objects.length - accepted) + " vật chưa chắc chắn"
+    : objects ? "Chưa tìm thấy vùng chứa rác." : "—";
 }
 
 function recordSample(source, frameTime) {
   const now = performance.now();
-  if (now - source.lastLog < 1000) return;
+  if (!objects.length || now - source.lastLog < 1000) return;
   source.lastLog = now;
-  history.push({
-    ...prediction(scores),
-    values: scores,
-    timestamp: new Date(),
-    mode: source.file ? "Video" : "Camera",
-    videoSecond: source.file ? frameTime : null,
-    cutoff: Number(threshold.value)
-  });
-  if (history.length > historyLimit) history.shift();
-  totalSamples++;
+  const timestamp = new Date();
+  for (const object of objects) {
+    history.push({
+      ...object, name: materials[object.index].name,
+      accepted: object.score >= Number(threshold.value) / 100,
+      timestamp, mode: source.file ? "Video" : "Camera",
+      videoSecond: source.file ? frameTime : null, cutoff: Number(threshold.value)
+    });
+  }
+  if (history.length > historyLimit) history.splice(0, history.length - historyLimit);
+  totalSamples += objects.length;
   byId("export").disabled = false;
   byId("summary").textContent = "Đã ghi " + totalSamples + " mẫu · " + history.length + " mẫu trong CSV · Bảng hiển thị 8 mẫu gần nhất.";
   const displayRows = history.slice(-8).reverse().map(entry => {
@@ -95,7 +122,7 @@ function recordSample(source, frameTime) {
 
 function exportCsv() {
   const csvRow = fields => fields.map(value => '"' + String(value ?? "").replaceAll('"', '""') + '"').join(",");
-  const headings = ["Thời điểm (UTC)", "Nguồn", "Giây trong video", "Nhóm dự đoán", "Điểm", "Ngưỡng (%)", "Chấp nhận", ...labels];
+  const headings = ["Thời điểm (UTC)", "Nguồn", "Giây trong video", "Nhóm dự đoán", "Điểm", "Ngưỡng (%)", "Chấp nhận", "Trái (0–1)", "Trên (0–1)", "Phải (0–1)", "Dưới (0–1)", ...labels];
   const records = history.map(entry => csvRow([
     entry.timestamp.toISOString(),
     entry.mode,
@@ -104,6 +131,7 @@ function exportCsv() {
     entry.score.toFixed(6),
     entry.cutoff,
     entry.accepted ? "Có" : "Không",
+    ...[entry.left, entry.top, entry.right, entry.bottom].map(value => value.toFixed(5)),
     ...entry.values.map(value => value.toFixed(6))
   ]));
   const blob = new Blob(["\uFEFF", [csvRow(headings), ...records].join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -126,11 +154,14 @@ function stop(message = "Đã dừng nguồn hình ảnh.") {
   if (previous?.url) URL.revokeObjectURL(previous.url);
   video.controls = false;
   video.hidden = true;
+  byId("playback").hidden = true;
+  byId("stage").style.removeProperty("--ratio");
   byId("placeholder").hidden = false;
   byId("stop").disabled = true;
   byId("mode").textContent = "Đang chờ";
   byId("status").textContent = message;
-  scores = null;
+  objects = null;
+  image.hidden = true;
   renderScores();
 }
 
@@ -140,9 +171,18 @@ function loadModel() {
       if (!window.ort) throw new Error("Thiếu thư viện ONNX Runtime.");
       ort.env.wasm.numThreads = 1;
       ort.env.wasm.wasmPaths = new URL("assets/", document.baseURI).href;
-      const response = await fetch("assets/model.onnx", { signal: AbortSignal.timeout(45_000) });
-      if (!response.ok) throw new Error("Mô hình trả về HTTP " + response.status);
-      return ort.InferenceSession.create(await response.arrayBuffer(), { executionProviders: ["wasm"] });
+      async function load(name) {
+        const response = await fetch("assets/" + name, { signal: AbortSignal.timeout(90_000) });
+        if (!response.ok) throw new Error("Không tải được " + name);
+        return ort.InferenceSession.create(await response.arrayBuffer(), { executionProviders: ["wasm"] });
+      }
+      const detector = await load("detector.onnx");
+      try {
+        return { detector, classifier: await load("model.onnx") };
+      } catch (error) {
+        await detector.release();
+        throw error;
+      }
     })().catch(error => {
       sessionPromise = undefined;
       console.error(error);
@@ -200,7 +240,8 @@ async function start(file) {
     const session = await loadModel();
     if (active !== source) return;
     source.session = session;
-    video.controls = Boolean(file);
+    byId("playback").hidden = !file;
+    updatePlayback();
     await video.play();
     if (active === source) byId("status").textContent = file ? "Video · " + file.name : "Camera đang hoạt động.";
   } catch (error) {
@@ -213,47 +254,67 @@ async function start(file) {
   }
 }
 
-function frameTensor() {
-  const width = video.videoWidth;
-  const height = video.videoHeight;
-  const side = Math.min(width, height);
-  context.drawImage(video, (width - side) / 2, (height - side) / 2, side, side, 0, 0, size, size);
-  const rgba = context.getImageData(0, 0, size, size).data;
-  const rgb = new Float32Array(size * size * 3);
-  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
-    rgb[j] = rgba[i] / 127.5 - 1;
-    rgb[j + 1] = rgba[i + 1] / 127.5 - 1;
-    rgb[j + 2] = rgba[i + 2] / 127.5 - 1;
-  }
-  return new ort.Tensor("float32", rgb, [1, size, size, 3]);
-}
-
 async function classify() {
   const source = active;
   const frameTime = video.currentTime;
   if (!source?.session || busy || video.seeking || video.readyState < 2 ||
       !video.videoWidth || !video.videoHeight || source.lastFrame === frameTime) return;
-
   const revision = source.revision;
+  const isCurrent = () => active === source && source.revision === revision && !video.seeking;
   source.lastFrame = frameTime;
   busy = true;
   try {
-    const session = source.session;
-    const result = await session.run({ [session.inputNames[0]]: frameTensor() });
-    if (active !== source || source.revision !== revision) return;
-    const values = Array.from(result[session.outputNames[0]].data);
-    if (values.length !== labels.length || values.some(value => !Number.isFinite(value) || value < 0 || value > 1)) {
-      throw new Error("Đầu ra của CNN không hợp lệ.");
+    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.max(1, Math.round(video.videoWidth * scale));
+    const height = Math.max(1, Math.round(video.videoHeight * scale));
+    if (width !== frame.width || height !== frame.height) {
+      frame.width = width;
+      frame.height = height;
     }
-    scores = values;
+    frameContext.drawImage(video, 0, 0, width, height);
+    const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent);
+    if (!isCurrent()) return;
+    if (image.width !== width || image.height !== height) {
+      image.width = width;
+      image.height = height;
+    }
+    imageContext.drawImage(frame, 0, 0);
+    image.hidden = false;
+    byId("stage").style.setProperty("--ratio", String(width / height));
+    objects = result;
     renderScores();
     recordSample(source, frameTime);
   } catch (error) {
-    if (active === source) stop("Không phân loại được khung hình. Hãy thử lại.");
+    if (isCurrent()) stop("Không phân tích được khung hình. Hãy mở lại nguồn.");
     console.error(error);
   } finally {
     busy = false;
   }
+}
+
+function updatePlayback() {
+  if (!active?.file) return;
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  byId("seek").max = duration;
+  byId("seek").value = video.currentTime;
+  byId("seek").disabled = !duration;
+  byId("play").textContent = video.paused || video.ended ? "Phát" : "Tạm dừng";
+  const clock = seconds => Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+  byId("position").textContent = clock(video.currentTime) + " / " + clock(duration);
+}
+
+byId("play").addEventListener("click", async () => {
+  if (!active?.file) return;
+  if (!video.paused) return video.pause();
+  const source = active;
+  try { await video.play(); }
+  catch (error) { if (active === source) byId("status").textContent = sourceError(error); }
+});
+byId("seek").addEventListener("input", () => {
+  if (active?.file && Number.isFinite(video.duration)) video.currentTime = Number(byId("seek").value);
+});
+for (const event of ["loadedmetadata", "timeupdate", "durationchange", "play", "pause", "ended"]) {
+  video.addEventListener(event, updatePlayback);
 }
 
 byId("camera").addEventListener("click", () => start(null));
@@ -279,7 +340,8 @@ video.addEventListener("seeking", () => {
   if (!active?.file) return;
   active.revision++;
   active.lastFrame = -1;
-  scores = null;
+  objects = null;
+  image.hidden = true;
   renderScores();
 });
 

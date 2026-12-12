@@ -8,6 +8,7 @@
   <title>SortLab | Phân loại rác bằng CNN</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="assets/ort.wasm.min.js"></script>
+  <script defer src="vision.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -20,7 +21,7 @@
 
   <main class="container">
     <h1>Nhận dạng rác thải</h1>
-    <p class="intro">Phân loại bằng MobileNetV2 từ webcam hoặc video trên thiết bị.</p>
+    <p class="intro">Phát hiện và phân loại nhiều vật theo từng khung hình từ webcam hoặc video.</p>
 
     <div class="workbench">
       <section class="panel" aria-labelledby="sourceTitle">
@@ -28,13 +29,20 @@
           <h2 id="sourceTitle">Nguồn hình ảnh</h2>
           <span id="mode" class="mode">Đang chờ</span>
         </div>
-        <div class="preview">
+        <div class="preview" id="stage">
           <div id="placeholder">
             <div class="target" aria-hidden="true"></div>
             <strong>Chọn camera hoặc video</strong>
-            <p>Đặt một vật ở giữa khung hình.</p>
+            <p>Đặt các vật trong tầm nhìn của camera.</p>
           </div>
           <video id="preview" aria-label="Khung hình phân loại" muted playsinline hidden></video>
+          <canvas id="image" hidden aria-label="Khung hình đang phân tích"></canvas>
+          <div id="boxes" aria-label="Các vật phát hiện"></div>
+        </div>
+        <div id="playback" hidden>
+          <button type="button" id="play">Phát</button>
+          <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Vị trí trong video">
+          <output id="position" for="seek">0:00</output>
         </div>
         <div class="actions">
           <button type="button" id="camera">Bật camera</button>
@@ -48,10 +56,11 @@
       <section class="panel results" aria-labelledby="resultTitle">
         <h2 id="resultTitle">Kết quả phân loại</h2>
         <div class="prediction">
-          <span>Dự đoán hiện tại</span>
+          <span>Trong khung hình</span>
           <strong id="label">Chờ khung hình</strong>
           <span id="confidence">—</span>
         </div>
+        <p class="score-help">Mỗi thanh hiển thị điểm phân loại cao nhất của các vật mang nhãn đó.</p>
         <ul id="scores" aria-label="Điểm dự đoán theo nhóm"></ul>
         <div class="threshold">
           <label for="threshold">Ngưỡng chấp nhận</label>
@@ -66,7 +75,7 @@
         <h2 id="logTitle">Nhật ký dự đoán</h2>
         <button id="export" type="button" disabled>Tải CSV</button>
       </div>
-      <p id="summary">Chưa có mẫu. Nhật ký ghi tối đa một mẫu mỗi giây và giữ 600 mẫu gần nhất trong phiên.</p>
+      <p id="summary">Chưa có mẫu. Mỗi giây lấy tối đa một khung hình, mỗi vật một dòng. Giữ 600 dòng gần nhất.</p>
       <div class="scroll">
         <table>
           <thead><tr><th scope="col">Thời điểm</th><th scope="col">Nguồn</th><th scope="col">Nhóm dự đoán</th><th scope="col">Điểm</th><th scope="col">Trạng thái</th></tr></thead>
@@ -77,8 +86,8 @@
 
     <details id="model">
       <summary>Thông tin mô hình</summary>
-      <p>iAny Waste v1 dùng MobileNetV2 và trả về bảy điểm softmax cho một vùng ảnh RGB 224 × 224. Điểm dự đoán thể hiện đầu ra của mô hình. Hiệu năng ngoài thực tế phụ thuộc vào ánh sáng, nền và mẫu vật.</p>
-      <p>Mô hình do iAny (E-KHMER Technology) công bố theo CC BY 4.0, huấn luyện trên TrashNet, Drinking Waste Classification và Waste Classification Data. <a href="https://huggingface.co/sengtha/iany-waste-v1">Hồ sơ mô hình</a> · <a href="https://github.com/garythung/trashnet">TrashNet</a> · <a href="https://creativecommons.org/licenses/by/4.0/">Giấy phép mô hình</a></p>
+      <p><a href="https://huggingface.co/Jeremy341/MIRA-AI">MIRA YOLO11n EXP-019</a> tìm các vùng chứa rác trên toàn khung hình. Mỗi vùng được đưa qua MobileNetV2 để phân loại vào bảy nhóm. Khung nét đứt biểu thị dự đoán dưới ngưỡng. Điểm dự đoán thể hiện đầu ra của mô hình. Hiệu năng ngoài thực tế phụ thuộc vào ánh sáng, nền và mẫu vật.</p>
+      <p>Mô hình phân loại do iAny (E-KHMER Technology) công bố theo CC BY 4.0, huấn luyện trên TrashNet, Drinking Waste Classification và Waste Classification Data. <a href="https://huggingface.co/sengtha/iany-waste-v1">Hồ sơ mô hình</a> · <a href="https://github.com/garythung/trashnet">TrashNet</a> · <a href="https://creativecommons.org/licenses/by/4.0/">Giấy phép mô hình</a></p>
     </details>
   </main>
 </body>

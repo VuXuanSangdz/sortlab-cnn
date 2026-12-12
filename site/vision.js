@@ -1,0 +1,116 @@
+"use strict";
+
+const materials = [
+  { name: "Lon kim loại", color: "#cf7911" },
+  { name: "Thủy tinh", color: "#00899a" },
+  { name: "Hữu cơ", color: "#39863a" },
+  { name: "Rác khác", color: "#8352b0" },
+  { name: "Giấy", color: "#966040" },
+  { name: "Chai nhựa", color: "#2c65cc" },
+  { name: "Nhựa khác", color: "#c43c76" }
+];
+
+function letterbox(width, height, size) {
+  const scale = Math.min(size / width, size / height);
+  const w = Math.round(width * scale);
+  const h = Math.round(height * scale);
+  return { w, h, x: Math.floor((size - w) / 2), y: Math.floor((size - h) / 2) };
+}
+
+function intersectionOverUnion(a, b) {
+  const w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+  const h = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  const overlap = w * h;
+  return overlap / (a.area + b.area - overlap);
+}
+
+// The five YOLO material scores locate candidate objects. MobileNet assigns the final label.
+function decodeBoxes(tensor, mapping) {
+  const [batch, channels, anchors] = tensor.dims;
+  if (batch !== 1 || channels !== 9 || !anchors || tensor.data.length !== channels * anchors) {
+    throw new Error("Sai định dạng đầu ra của bộ phát hiện.");
+  }
+  const candidates = [];
+  const data = tensor.data;
+  const unit = value => Math.min(1, Math.max(0, value));
+  for (let i = 0; i < anchors; i++) {
+    let detectionScore = 0;
+    for (let channel = 4; channel < channels; channel++) {
+      detectionScore = Math.max(detectionScore, data[channel * anchors + i]);
+    }
+    if (!(detectionScore >= 0.25)) continue;
+    const x = data[i] - mapping.x;
+    const y = data[anchors + i] - mapping.y;
+    const halfW = data[2 * anchors + i] / 2;
+    const halfH = data[3 * anchors + i] / 2;
+    const left = unit((x - halfW) / mapping.w);
+    const right = unit((x + halfW) / mapping.w);
+    const top = unit((y - halfH) / mapping.h);
+    const bottom = unit((y + halfH) / mapping.h);
+    if (!(right > left && bottom > top)) continue;
+    candidates.push({ left, right, top, bottom, area: (right - left) * (bottom - top), detectionScore });
+  }
+  const boxes = [];
+  for (const candidate of candidates.sort((a, b) => b.detectionScore - a.detectionScore)) {
+    if (boxes.every(box => intersectionOverUnion(box, candidate) <= 0.5)) boxes.push(candidate);
+  }
+  return boxes;
+}
+
+function detectionTensor(context, frame, size, mapping) {
+  context.fillStyle = "rgb(114,114,114)";
+  context.fillRect(0, 0, size, size);
+  context.drawImage(frame, mapping.x, mapping.y, mapping.w, mapping.h);
+  const rgba = context.getImageData(0, 0, size, size).data;
+  const plane = size * size;
+  const rgb = new Float32Array(3 * plane);
+  for (let i = 0; i < plane; i++) {
+    rgb[i] = rgba[i * 4] / 255;
+    rgb[plane + i] = rgba[i * 4 + 1] / 255;
+    rgb[2 * plane + i] = rgba[i * 4 + 2] / 255;
+  }
+  return new ort.Tensor("float32", rgb, [1, 3, size, size]);
+}
+
+function materialTensor(context, frame, box) {
+  const x = box.left * frame.width;
+  const y = box.top * frame.height;
+  const w = (box.right - box.left) * frame.width;
+  const h = (box.bottom - box.top) * frame.height;
+  context.drawImage(frame, x, y, w, h, 0, 0, 224, 224);
+  const rgba = context.getImageData(0, 0, 224, 224).data;
+  const rgb = new Float32Array(224 * 224 * 3);
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
+    rgb[j] = rgba[i] / 127.5 - 1;
+    rgb[j + 1] = rgba[i + 1] / 127.5 - 1;
+    rgb[j + 2] = rgba[i + 2] / 127.5 - 1;
+  }
+  return new ort.Tensor("float32", rgb, [1, 224, 224, 3]);
+}
+
+async function detectObjects(models, frame, detectorContext, materialContext, isCurrent) {
+  const { detector, classifier } = models;
+  const size = detector.inputMetadata[0].shape[2];
+  if (!Number.isInteger(size) || size < 1 || size !== detector.inputMetadata[0].shape[3]) {
+    throw new Error("Sai kích thước đầu vào của bộ phát hiện.");
+  }
+  if (detectorContext.canvas.width !== size) {
+    detectorContext.canvas.width = detectorContext.canvas.height = size;
+  }
+  const mapping = letterbox(frame.width, frame.height, size);
+  const input = detectionTensor(detectorContext, frame, size, mapping);
+  const output = await detector.run({ [detector.inputNames[0]]: input });
+  const objects = [];
+  for (const box of decodeBoxes(output[detector.outputNames[0]], mapping)) {
+    if (!isCurrent()) break;
+    const crop = materialTensor(materialContext, frame, box);
+    const result = await classifier.run({ [classifier.inputNames[0]]: crop });
+    const values = Array.from(result[classifier.outputNames[0]].data);
+    if (values.length !== materials.length || values.some(v => !Number.isFinite(v) || v < 0 || v > 1)) {
+      throw new Error("Sai điểm phân loại vật liệu.");
+    }
+    const score = Math.max(...values);
+    objects.push({ ...box, values, score, index: values.indexOf(score) });
+  }
+  return objects;
+}
