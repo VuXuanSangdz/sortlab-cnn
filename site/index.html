@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#113a31">
+  <meta name="description" content="Phân loại rác từ camera hoặc video bằng MobileNetV2.">
+  <title>SortLab | Phân loại rác bằng CNN</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="assets/ort.wasm.min.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="container brand">
+      <b>SortLab<span>.</span></b>
+      <a href="#model">Thông tin mô hình</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>Nhận dạng rác thải</h1>
+    <p class="intro">Phân loại bằng MobileNetV2 từ webcam hoặc video trên thiết bị.</p>
+
+    <div class="workbench">
+      <section class="panel" aria-labelledby="sourceTitle">
+        <div class="panel-heading">
+          <h2 id="sourceTitle">Nguồn hình ảnh</h2>
+          <span id="mode" class="mode">Đang chờ</span>
+        </div>
+        <div class="preview">
+          <div id="placeholder">
+            <div class="target" aria-hidden="true"></div>
+            <strong>Chọn camera hoặc video</strong>
+            <p>Đặt một vật ở giữa khung hình.</p>
+          </div>
+          <video id="preview" aria-label="Khung hình phân loại" muted playsinline hidden></video>
+        </div>
+        <div class="actions">
+          <button type="button" id="camera">Bật camera</button>
+          <button type="button" id="upload">Mở video</button>
+          <button type="button" id="stop" disabled>Dừng</button>
+          <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
+        </div>
+        <p id="status" role="status">Khung hình được xử lý trong trình duyệt.</p>
+      </section>
+
+      <section class="panel results" aria-labelledby="resultTitle">
+        <h2 id="resultTitle">Kết quả phân loại</h2>
+        <div class="prediction">
+          <span>Dự đoán hiện tại</span>
+          <strong id="label">Chờ khung hình</strong>
+          <span id="confidence">—</span>
+        </div>
+        <ul id="scores" aria-label="Điểm dự đoán theo nhóm"></ul>
+        <div class="threshold">
+          <label for="threshold">Ngưỡng chấp nhận</label>
+          <output id="cutoff" for="threshold">65%</output>
+          <input id="threshold" type="range" min="40" max="95" value="65" step="1">
+        </div>
+      </section>
+    </div>
+
+    <section class="panel log" aria-labelledby="logTitle">
+      <div class="panel-heading">
+        <h2 id="logTitle">Nhật ký dự đoán</h2>
+        <button id="export" type="button" disabled>Tải CSV</button>
+      </div>
+      <p id="summary">Chưa có mẫu. Nhật ký ghi tối đa một mẫu mỗi giây và giữ 600 mẫu gần nhất trong phiên.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th scope="col">Thời điểm</th><th scope="col">Nguồn</th><th scope="col">Nhóm dự đoán</th><th scope="col">Điểm</th><th scope="col">Trạng thái</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <details id="model">
+      <summary>Thông tin mô hình</summary>
+      <p>iAny Waste v1 dùng MobileNetV2 và trả về bảy điểm softmax cho một vùng ảnh RGB 224 × 224. Điểm dự đoán thể hiện đầu ra của mô hình. Hiệu năng ngoài thực tế phụ thuộc vào ánh sáng, nền và mẫu vật.</p>
+      <p>Mô hình do iAny (E-KHMER Technology) công bố theo CC BY 4.0, huấn luyện trên TrashNet, Drinking Waste Classification và Waste Classification Data. <a href="https://huggingface.co/sengtha/iany-waste-v1">Hồ sơ mô hình</a> · <a href="https://github.com/garythung/trashnet">TrashNet</a> · <a href="https://creativecommons.org/licenses/by/4.0/">Giấy phép mô hình</a></p>
+    </details>
+  </main>
+</body>
+</html>
