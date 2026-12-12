@@ -43,8 +43,12 @@
               <div id="boxes" aria-label="Các vật phát hiện"></div>
             </div>
           </div>
+          <p id="analysis-state" hidden></p>
+          <p id="status" role="status">Khung hình được xử lý trong trình duyệt.</p>
           <div class="viewer-tools">
             <button id="expand" type="button" aria-pressed="false" disabled>Toàn màn hình</button>
+            <button id="resume-camera" type="button" hidden>Tiếp tục camera</button>
+            <button id="retry-analysis" type="button" hidden>Thử lại nhận dạng</button>
             <button id="teach" type="button" disabled>Học từ khung này</button>
           </div>
           <div id="playback" hidden>
@@ -73,7 +77,6 @@
           <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
         </div>
         <p id="example-status" role="status">Mẫu học được lưu trong trình duyệt trên thiết bị này.</p>
-        <p id="status" role="status">Khung hình được xử lý trong trình duyệt.</p>
       </section>
 
       <section class="panel results" aria-labelledby="resultTitle">

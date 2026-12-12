@@ -150,10 +150,15 @@ function exportCsv() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function stop(message = "Đã dừng nguồn hình ảnh.") {
+function stop(message = "Đã dừng nguồn hình ảnh.", leavingPage = false) {
   const previous = active;
   active = null;
-  closeViewer();
+  closeViewer(leavingPage);
+  clearInterval(previous?.cameraTimer);
+  cancelFrameProbe(previous);
+  byId("resume-camera").hidden = true;
+  byId("retry-analysis").hidden = true;
+  byId("analysis-state").hidden = true;
   byId("expand").disabled = true;
   clearTimeout(analysisTimer);
   analysisTimer = null;
@@ -183,9 +188,17 @@ function loadModel() {
       ort.env.wasm.proxy = typeof Worker === "function";
       ort.env.wasm.wasmPaths = new URL("assets/", document.baseURI).href;
       async function load(name) {
-        const response = await fetch("assets/" + name, { signal: AbortSignal.timeout(90_000) });
-        if (!response.ok) throw new Error("Không tải được " + name);
-        return ort.InferenceSession.create(await response.arrayBuffer(), { executionProviders: ["wasm"] });
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 90_000);
+        let bytes;
+        try {
+          const response = await fetch("assets/" + name, { signal: controller.signal });
+          if (!response.ok) throw new Error("Không tải được " + name);
+          bytes = await response.arrayBuffer();
+        } finally {
+          clearTimeout(timeout);
+        }
+        return ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
       }
       const detector = await load("detector.onnx");
       try {
@@ -213,23 +226,47 @@ function sourceError(error) {
   return messages[error.name] ?? error.message;
 }
 
-async function start(file) {
-  stop();
-  const source = { file, lastFrame: -1, lastLog: -Infinity, revision: 0 };
-  active = source;
-  video.playsInline = true;
-  video.muted = true;
-  byId("mode").textContent = file ? "Video" : "Camera";
-  byId("stop").disabled = false;
+function cancelFrameProbe(source) {
+  if (source?.probe != null) {
+    video.cancelVideoFrameCallback(source.probe);
+    source.probe = null;
+  }
+}
+
+function cameraTrack(source) {
+  return source.stream?.getVideoTracks().find(track => track.readyState === "live");
+}
+
+function promptCamera(source, message) {
+  source.cameraBlocked = true;
+  byId("status").textContent = message;
+  byId("resume-camera").hidden = false;
+  resetFrame();
+}
+
+async function playCamera(source) {
+  const attempt = (source.playAttempt || 0) + 1;
+  source.playAttempt = attempt;
   try {
-    if (file) {
-      source.url = URL.createObjectURL(file);
-      video.src = source.url;
-    } else {
-      byId("status").textContent = "Đang mở camera…";
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error("Camera cần trang HTTPS hoặc localhost.");
-      }
+    if (video.paused || video.ended) await video.play();
+    if (active !== source || source.playAttempt !== attempt || document.hidden) return;
+    byId("resume-camera").hidden = true;
+    byId("status").textContent = "Camera đang hoạt động.";
+    scheduleAnalysis();
+  } catch (error) {
+    if (active === source && source.playAttempt === attempt && !document.hidden && error.name !== "AbortError") {
+      promptCamera(source, "Camera đang tạm dừng. Bấm Tiếp tục camera để phát lại.");
+    }
+  }
+}
+
+async function resumeCamera(source = active) {
+  if (!source || active !== source || source.file || document.hidden ||
+      source.opening || source.cameraBlocked) return;
+  source.opening = true;
+  try {
+    if (!cameraTrack(source)) {
+      if (!navigator.mediaDevices?.getUserMedia) throw Error("Trình duyệt cần hỗ trợ camera qua HTTPS.");
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false
@@ -238,36 +275,133 @@ async function start(file) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
+      cancelFrameProbe(source);
       source.stream = stream;
-      for (const track of stream.getVideoTracks()) {
-        track.addEventListener("ended", () => {
-          if (active === source) stop("Camera đã ngắt kết nối.");
-        });
-      }
+      const track = cameraTrack(source);
+      if (!track) throw Error("Camera chưa cung cấp hình ảnh.");
+      track.addEventListener("ended", () => {
+        if (active === source && source.stream === stream) {
+          byId("status").textContent = "Đang kết nối lại camera…";
+          resetFrame();
+          resumeCamera(source);
+        }
+      });
+      track.addEventListener("unmute", () => {
+        if (active === source && source.stream === stream) resumeCamera(source);
+      });
       video.srcObject = stream;
+      source.reattached = false;
+      resetFrame();
     }
+    playCamera(source);
+  } catch (error) {
+    if (active === source && !document.hidden && error.name !== "AbortError") {
+      promptCamera(source, sourceError(error) + " Bấm Tiếp tục camera để thử lại.");
+    }
+  } finally {
+    source.opening = false;
+  }
+}
 
-    byId("expand").disabled = false;
-    video.hidden = false;
-    byId("placeholder").hidden = true;
-    byId("status").textContent = "Đang tải mô hình CNN…";
-    if (!file) await video.play();
-    if (active !== source) return;
+// Probe a presented frame at most once per timer tick. Display transitions on
+// mobile can leave a live track attached to a video element that no longer paints.
+function checkCamera(source) {
+  if (active !== source || source.cameraBlocked || document.hidden || source.opening) return;
+  if (!cameraTrack(source) || video.paused || video.ended) {
+    cancelFrameProbe(source);
+    resumeCamera(source);
+    return;
+  }
+  if (!video.requestVideoFrameCallback) return;
+  const area = video.getBoundingClientRect();
+  if (area.bottom <= 0 || area.top >= innerHeight || !area.width) {
+    cancelFrameProbe(source);
+    return;
+  }
+  if (source.probe == null) {
+    source.probeStarted = performance.now();
+    source.probe = video.requestVideoFrameCallback(() => {
+      source.probe = null;
+      source.reattached = false;
+    });
+  } else if (performance.now() - source.probeStarted > 5000) {
+    cancelFrameProbe(source);
+    if (source.reattached) {
+      promptCamera(source, "Camera chưa gửi khung hình mới. Bấm Tiếp tục camera để kết nối lại.");
+      return;
+    }
+    source.reattached = true;
+    video.srcObject = source.stream;
+    resetFrame();
+    resumeCamera(source);
+  }
+}
+
+byId("resume-camera").addEventListener("click", () => {
+  const source = active;
+  if (!source || source.file) return;
+  source.cameraBlocked = false;
+  if (source.reattached) {
+    source.stream?.getTracks().forEach(track => track.stop());
+    source.reattached = false;
+  }
+  resumeCamera(source);
+});
+
+async function prepareAnalysis(source) {
+  if (!source || active !== source || source.loading) return;
+  source.loading = true;
+  source.failures = 0;
+  byId("retry-analysis").hidden = true;
+  byId("analysis-state").textContent = "Đang chuẩn bị mô hình nhận dạng…";
+  try {
     const session = await loadModel();
     if (active !== source) return;
     source.session = session;
-    byId("playback").hidden = !file;
-    updatePlayback();
-    scheduleAnalysis();
-    if (file) await video.play();
-    if (active === source) byId("status").textContent = file ? "Video · " + file.name : "Camera đang hoạt động.";
+    byId("analysis-state").textContent = "CNN đã sẵn sàng · Đang chờ khung hình.";
+    resetFrame();
+  } catch (error) {
+    if (active === source) {
+      byId("analysis-state").textContent = "Chưa tải được mô hình. Kiểm tra kết nối rồi thử lại nhận dạng.";
+      byId("retry-analysis").hidden = false;
+    }
+  } finally {
+    source.loading = false;
+  }
+}
+byId("retry-analysis").addEventListener("click", () => prepareAnalysis(active));
+
+async function start(file) {
+  stop();
+  const source = { file, lastFrame: -1, lastLog: -Infinity, revision: 0, passes: 0, failures: 0 };
+  active = source;
+  video.playsInline = true;
+  video.muted = true;
+  byId("mode").textContent = file ? "Video" : "Camera";
+  byId("stop").disabled = false;
+  byId("expand").disabled = false;
+  byId("analysis-state").hidden = false;
+  video.hidden = false;
+  byId("placeholder").hidden = true;
+  byId("playback").hidden = !file;
+  if (!file) {
+    byId("status").textContent = "Đang mở camera…";
+    source.cameraTimer = setInterval(() => checkCamera(source), 1200);
+    resumeCamera(source);
+    prepareAnalysis(source);
+    return;
+  }
+  source.url = URL.createObjectURL(file);
+  video.src = source.url;
+  updatePlayback();
+  await prepareAnalysis(source);
+  if (active !== source) return;
+  try {
+    await video.play();
   } catch (error) {
     if (active !== source) return;
-    if (file && error.name === "NotAllowedError") {
-      byId("status").textContent = "Bấm Phát trên video để phân loại.";
-      return;
-    }
-    stop(sourceError(error));
+    if (error.name === "NotAllowedError") byId("status").textContent = "Bấm Phát trên video để phân loại.";
+    else if (error.name !== "AbortError") stop(sourceError(error));
   }
 }
 
@@ -289,6 +423,9 @@ function resetFrame() {
 
 function updateAspectRatio() {
   if (!active || !video.videoWidth || !video.videoHeight) return;
+  if (active.width === video.videoWidth && active.height === video.videoHeight) return;
+  active.width = video.videoWidth;
+  active.height = video.videoHeight;
   byId("stage").style.setProperty("--ratio", String(video.videoWidth / video.videoHeight));
   resetFrame();
 }
@@ -297,10 +434,16 @@ async function classify() {
   analysisTimer = null;
   const source = active;
   if (!source?.session || document.hidden) return;
+  const live = !source.file;
+  const track = live ? cameraTrack(source) : null;
+  if (live && (source.cameraBlocked || !track || track.muted || video.paused)) {
+    if (!source.cameraBlocked) scheduleAnalysis(250);
+    return;
+  }
   const frameTime = video.currentTime;
   if (video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight ||
-      source.lastFrame === frameTime) {
-    if (!video.paused && !video.ended) scheduleAnalysis(100);
+      (!live && source.lastFrame === frameTime)) {
+    if (live || (!video.paused && !video.ended)) scheduleAnalysis(150);
     return;
   }
 
@@ -324,18 +467,36 @@ async function classify() {
     objects = result.map(object => applyExamples(object));
     [frame, resultFrame] = [resultFrame, frame];
     renderScores();
+    source.failures = 0;
+    source.passes++;
+    byId("analysis-state").textContent = "Đã phân tích " + source.passes + " khung · " +
+      (objects.length ? objects.length + " vật trong khung này." : "Chưa thấy vật trong khung này.");
     recordSample(source, frameTime);
   } catch (error) {
-    if (isCurrent()) stop("Không phân tích được khung hình. Hãy mở lại nguồn.");
-    console.error(error);
+    if (isCurrent()) {
+      console.error(error);
+      source.lastFrame = -1;
+      source.failures++;
+      objects = null;
+      renderScores();
+      byId("analysis-state").textContent = "Chưa phân tích được khung này · Đang thử lại.";
+      if (source.failures >= 3) {
+        const failed = source.session;
+        source.session = null;
+        sessionPromise = undefined;
+        Promise.allSettled([failed.detector.release(), failed.classifier.release()]);
+        byId("analysis-state").textContent = "Nhận dạng đang gián đoạn. Bấm Thử lại nhận dạng để tiếp tục.";
+        byId("retry-analysis").hidden = false;
+      }
+    }
   } finally {
     busy = false;
     if (source !== active || revision !== source.revision) {
       scheduleAnalysis();
-    } else if (!video.paused || source.lastFrame !== video.currentTime) {
+    } else if (live || !video.paused || source.lastFrame !== video.currentTime) {
       // Leave CPU headroom between passes and never accumulate old video frames.
       const elapsed = performance.now() - started;
-      scheduleAnalysis(Math.max(200 - elapsed, Math.min(400, elapsed / 3)));
+      scheduleAnalysis(source.failures ? 500 : Math.max(200 - elapsed, Math.min(400, elapsed / 3)));
     }
   }
 }
@@ -390,7 +551,20 @@ video.addEventListener("seeking", resetFrame);
 for (const event of ["loadeddata", "playing", "pause", "seeked", "ended"]) {
   video.addEventListener(event, () => scheduleAnalysis());
 }
-document.addEventListener("visibilitychange", resetFrame);
+function wakeCamera() {
+  const source = active;
+  if (!source || source.file || document.hidden) return;
+  if (video.paused || video.ended || !cameraTrack(source)) resumeCamera(source);
+  scheduleAnalysis();
+}
+video.addEventListener("pause", wakeCamera);
+video.addEventListener("webkitendfullscreen", wakeCamera);
+window.addEventListener("focus", wakeCamera);
+document.addEventListener("visibilitychange", () => {
+  cancelFrameProbe(active);
+  resetFrame();
+  wakeCamera();
+});
 
-window.addEventListener("pagehide", () => stop());
+window.addEventListener("pagehide", () => stop(undefined, true));
 renderScores();

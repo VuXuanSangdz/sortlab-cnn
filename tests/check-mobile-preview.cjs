@@ -82,15 +82,31 @@ async function main() {
       scene.width = 640;
       scene.height = 240;
       const context = scene.getContext("2d");
-      context.drawImage(metal, 0, 0, 320, 240);
-      context.drawImage(plastic, 320, 0, 320, 240);
+      window.swapScene = swapped => {
+        context.drawImage(swapped ? plastic : metal, 0, 0, 320, 240);
+        context.drawImage(swapped ? metal : plastic, 320, 0, 320, 240);
+      };
+      window.swapScene(false);
       const stream = scene.captureStream(24);
       let tick = 0;
       setInterval(() => {
         context.fillStyle = tick++ % 2 ? "#aaa" : "#fff";
         context.fillRect(0, 0, 24, 24);
       }, 40);
-      Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => stream });
+      window.cameraRequests = 0;
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => {
+        window.cameraRequests++;
+        return stream.clone();
+      }});
+      const originalFetch = window.fetch;
+      let firstLoad = true;
+      window.fetch = (...args) => {
+        if (firstLoad && String(args[0]).endsWith("detector.onnx")) {
+          firstLoad = false;
+          return Promise.resolve(new Response(null, {status: 503}));
+        }
+        return originalFetch(...args);
+      };
 
       // A recorded clip exercises the same file-input path used on the phone.
       const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8" });
@@ -103,6 +119,9 @@ async function main() {
       setTimeout(() => recorder.stop(), 2400);
     }, photos);
     await page.click("#camera");
+    await page.waitForFunction(() => !byId("retry-analysis").hidden && !video.paused && video.currentTime > 0);
+    assert.equal(await page.evaluate(() => window.cameraRequests), 1);
+    await page.click("#retry-analysis");
     await page.waitForFunction(() => document.querySelectorAll(".object-box").length >= 2, { timeout: 75000 });
     assert.ok(sawWorker, "WASM inference should create a Web Worker");
 
@@ -114,6 +133,48 @@ async function main() {
     await page.click("#expand");
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await checkOverlay(page, false);
+
+    // Exit with browser Back as on a handset, freeze the reported media clock,
+    // and move the metal can to the other side. Stale boxes cannot pass this test.
+    await page.click("#expand");
+    await checkOverlay(page, true);
+    await page.waitForFunction(() => Boolean(window.history.state?.sortlabViewer));
+    await page.evaluate(async () => { await window.testClip; });
+    const passBefore = await page.evaluate(() => {
+      const passes = active.passes;
+      Object.defineProperty(video, "currentTime", { configurable: true, get: () => 0 });
+      window.history.back();
+      return passes;
+    });
+    await page.waitForFunction(() => !byId("viewer").classList.contains("expanded"));
+    await page.evaluate(() => {
+      video.pause();
+      video.dispatchEvent(new Event("webkitendfullscreen"));
+      window.swapScene(true);
+      const detect = window.detectObjects;
+      window.detectObjects = (...args) => {
+        window.detectObjects = detect;
+        throw new DOMException("Temporarily unavailable frame", "InvalidStateError");
+      };
+    });
+    await page.waitForFunction(before => active?.passes >= before + 2 && !video.paused &&
+      video.currentTime === 0 && objects?.some(o => o.index === 0 && (o.left + o.right) / 2 > 0.5),
+      {timeout: 45000}, passBefore);
+    assert.equal(await page.evaluate(() => window.cameraRequests), 1);
+    await checkOverlay(page, false);
+    const beforeReopen = await page.evaluate(() => {
+      delete video.currentTime;
+      window.swapScene(false);
+      const before = active.passes;
+      const track = video.srcObject.getVideoTracks()[0];
+      track.stop();
+      track.dispatchEvent(new Event("ended"));
+      return before;
+    });
+    await page.waitForFunction(before => window.cameraRequests === 2 && active?.passes >= before + 2 &&
+      !video.paused && objects?.some(o => o.index === 0 && (o.left + o.right) / 2 < 0.5),
+      {timeout: 45000}, beforeReopen);
+    console.log("Camera recovered after Back, interrupted playback, a stalled media clock, failed frame, and ended track. Real CNN followed the moving can.");
 
     // Delay one result after a real inference to reproduce a slow phone, then count
     // video frames presented while detection is still busy.
@@ -188,6 +249,10 @@ async function main() {
     assert.ok(await page.evaluate(() => !document.fullscreenElement));
     await page.click("#expand");
     await checkOverlay(page, false);
+    await page.evaluate(() => video.pause());
+    await page.waitForFunction(() => video.paused);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    assert.ok(await page.evaluate(() => video.paused), "a deliberately paused file must stay paused");
     await page.click("#stop");
     await page.waitForFunction(() => document.getElementById("preview").hidden && !document.querySelector(".object-box"));
     await page.reload();

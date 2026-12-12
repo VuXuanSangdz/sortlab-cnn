@@ -4,6 +4,20 @@ const viewer = byId("viewer");
 const room = viewer.querySelector(".viewer-space");
 const review = byId("review");
 let snapshot = null;
+const viewEntry = "sortlab-" + Date.now();
+let closingEntry = false;
+
+function enterViewport(source) {
+  if (!source || !viewer.classList.contains("expanded") || closingEntry) return;
+  if (window.history.state?.sortlabViewer !== viewEntry) {
+    window.history.pushState({ ...window.history.state, sortlabViewer: viewEntry }, "");
+  }
+}
+window.addEventListener("popstate", () => {
+  closingEntry = false;
+  showExpanded(Boolean(active && window.history.state?.sortlabViewer === viewEntry));
+  wakeCamera();
+});
 
 function fullscreenElement() {
   return document.fullscreenElement || document.webkitFullscreenElement;
@@ -24,38 +38,48 @@ function fitViewer() {
 }
 new ResizeObserver(fitViewer).observe(room);
 
-function exitExpanded() {
+function exitExpanded(leavingPage = false) {
   showExpanded(false);
+  if (!leavingPage && !closingEntry && window.history.state?.sortlabViewer === viewEntry) {
+    closingEntry = true;
+    window.history.back();
+  }
   if (fullscreenElement() === viewer) {
     const exit = document.exitFullscreen || document.webkitExitFullscreen;
     if (exit) Promise.resolve(exit.call(document)).catch(() => {});
   }
 }
 
-function closeViewer() {
+function closeViewer(leavingPage) {
   if (review.open) review.close();
-  exitExpanded();
+  exitExpanded(leavingPage);
 }
 
 byId("expand").addEventListener("click", async () => {
+  if (closingEntry || !active) return;
   if (viewer.classList.contains("expanded")) {
     exitExpanded();
+    wakeCamera();
     return;
   }
+  const source = active;
   showExpanded(true);
-  // Some mobile browsers only implement native fullscreen for video. Keep the
-  // CSS expanded view in those browsers, so the video and boxes stay together.
+  // Keep mobile capture in the same inline media surface throughout the transition.
+  const mobileCamera = !source.file && matchMedia("(pointer: coarse)").matches;
   const request = viewer.requestFullscreen || viewer.webkitRequestFullscreen;
-  if (request) {
+  if (!mobileCamera && request) {
     try {
       await request.call(viewer);
       if (!viewer.classList.contains("expanded") && fullscreenElement() === viewer) exitExpanded();
-    } catch { /* The viewport-sized view is already active. */ }
+      return;
+    } catch { /* Use the viewport when native fullscreen is unavailable. */ }
   }
+  if (active === source) enterViewport(source);
 });
 for (const event of ["fullscreenchange", "webkitfullscreenchange"]) {
   document.addEventListener(event, () => {
-    if (!fullscreenElement()) showExpanded(false);
+    if (!fullscreenElement() && window.history.state?.sortlabViewer !== viewEntry) showExpanded(false);
+    wakeCamera();
   });
 }
 document.addEventListener("keydown", event => {
