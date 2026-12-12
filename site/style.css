@@ -60,7 +60,7 @@ summary { font-weight: 650; cursor: pointer; }
 
 .preview { width: min(100%, calc(65vh * var(--ratio, 1))); max-height: none; aspect-ratio: var(--ratio, 1); }
 .preview video { object-fit: contain; }
-#image, #boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .object-box { position: absolute; border: 3px solid var(--material); box-shadow: 0 0 0 1px #121c1c99; }
 .object-box.uncertain { border-style: dashed; }
 .object-tag { position: absolute; background: #10241ff2; color: #fff; border-left: 5px solid var(--material); padding: .12rem .32rem; border-radius: .18rem; font-size: clamp(.65rem, 1.9vw, .83rem); line-height: 1.35; white-space: nowrap; }

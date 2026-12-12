@@ -12,8 +12,6 @@ const detectorContext = document.createElement("canvas").getContext("2d", { will
 const materialCanvas = document.createElement("canvas");
 materialCanvas.width = materialCanvas.height = 224;
 const materialContext = materialCanvas.getContext("2d", { willReadFrequently: true });
-const image = byId("image");
-const imageContext = image.getContext("2d");
 const percent = value => Math.round(value * 100) + "%";
 const timeFormat = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
@@ -21,6 +19,7 @@ let active = null;
 let sessionPromise;
 let objects = null;
 let busy = false;
+let analysisTimer = null;
 let totalSamples = 0;
 const history = [];
 
@@ -49,7 +48,8 @@ function renderScores() {
   const cutoff = Number(threshold.value) / 100;
   byId("cutoff").textContent = percent(cutoff);
   const peaks = materials.map(() => 0);
-  const marks = [];
+  const marks = byId("boxes");
+  let markIndex = 0;
   let accepted = 0;
   for (const object of objects ?? []) {
     const { index, score, left, top, right, bottom } = object;
@@ -57,23 +57,27 @@ function renderScores() {
     const certain = score >= cutoff;
     if (certain) accepted++;
     peaks[index] = Math.max(peaks[index], score);
-    const box = document.createElement("div");
+    let box = marks.children[markIndex++];
+    let tag = marks.children[markIndex++];
+    if (!box) {
+      box = document.createElement("div");
+      tag = document.createElement("span");
+      tag.className = "object-tag";
+      marks.append(box, tag);
+    }
     box.className = certain ? "object-box" : "object-box uncertain";
     box.style.setProperty("--material", material.color);
     box.style.left = left * 100 + "%";
     box.style.top = top * 100 + "%";
     box.style.width = (right - left) * 100 + "%";
     box.style.height = (bottom - top) * 100 + "%";
-    const tag = document.createElement("span");
-    tag.className = "object-tag";
     tag.style.setProperty("--material", material.color);
-    if (left < 0.5) tag.style.left = box.style.left;
-    else tag.style.right = (1 - right) * 100 + "%";
+    tag.style.left = left < 0.5 ? box.style.left : "auto";
+    tag.style.right = left < 0.5 ? "auto" : (1 - right) * 100 + "%";
     tag.style.top = "min(" + box.style.top + ", calc(100% - 1.5rem))";
     tag.textContent = material.name + " " + percent(score) + (certain ? "" : " ?");
-    marks.push(box, tag);
   }
-  byId("boxes").replaceChildren(...marks);
+  while (marks.children.length > markIndex) marks.lastElementChild.remove();
   rows.forEach(({ track, fill, value }, index) => {
     const amount = percent(peaks[index]);
     fill.style.width = amount;
@@ -146,6 +150,8 @@ function exportCsv() {
 function stop(message = "Đã dừng nguồn hình ảnh.") {
   const previous = active;
   active = null;
+  clearTimeout(analysisTimer);
+  analysisTimer = null;
   previous?.stream?.getTracks().forEach(track => track.stop());
   video.pause();
   video.srcObject = null;
@@ -161,7 +167,6 @@ function stop(message = "Đã dừng nguồn hình ảnh.") {
   byId("mode").textContent = "Đang chờ";
   byId("status").textContent = message;
   objects = null;
-  image.hidden = true;
   renderScores();
 }
 
@@ -170,6 +175,7 @@ function loadModel() {
     sessionPromise = (async () => {
       if (!window.ort) throw new Error("Thiếu thư viện ONNX Runtime.");
       ort.env.wasm.numThreads = 1;
+      ort.env.wasm.proxy = typeof Worker === "function";
       ort.env.wasm.wasmPaths = new URL("assets/", document.baseURI).href;
       async function load(name) {
         const response = await fetch("assets/" + name, { signal: AbortSignal.timeout(90_000) });
@@ -237,12 +243,15 @@ async function start(file) {
     video.hidden = false;
     byId("placeholder").hidden = true;
     byId("status").textContent = "Đang tải mô hình CNN…";
+    if (!file) await video.play();
+    if (active !== source) return;
     const session = await loadModel();
     if (active !== source) return;
     source.session = session;
     byId("playback").hidden = !file;
     updatePlayback();
-    await video.play();
+    scheduleAnalysis();
+    if (file) await video.play();
     if (active === source) byId("status").textContent = file ? "Video · " + file.name : "Camera đang hoạt động.";
   } catch (error) {
     if (active !== source) return;
@@ -254,33 +263,56 @@ async function start(file) {
   }
 }
 
+function scheduleAnalysis(delay = 0) {
+  if (analysisTimer !== null || busy || !active?.session || document.hidden) return;
+  analysisTimer = setTimeout(classify, delay);
+}
+
+function resetFrame() {
+  if (!active) return;
+  active.revision++;
+  active.lastFrame = -1;
+  clearTimeout(analysisTimer);
+  analysisTimer = null;
+  objects = null;
+  renderScores();
+  scheduleAnalysis();
+}
+
+function updateAspectRatio() {
+  if (!active || !video.videoWidth || !video.videoHeight) return;
+  byId("stage").style.setProperty("--ratio", String(video.videoWidth / video.videoHeight));
+  resetFrame();
+}
+
 async function classify() {
+  analysisTimer = null;
   const source = active;
+  if (!source?.session || document.hidden) return;
   const frameTime = video.currentTime;
-  if (!source?.session || busy || video.seeking || video.readyState < 2 ||
-      !video.videoWidth || !video.videoHeight || source.lastFrame === frameTime) return;
+  if (video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight ||
+      source.lastFrame === frameTime) {
+    if (!video.paused && !video.ended) scheduleAnalysis(100);
+    return;
+  }
+
+  const started = performance.now();
   const revision = source.revision;
-  const isCurrent = () => active === source && source.revision === revision && !video.seeking;
+  const isCurrent = () => active === source && source.revision === revision && !video.seeking && !document.hidden;
   source.lastFrame = frameTime;
   busy = true;
   try {
-    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    // Keep an offscreen snapshot for crops while the native video continues playing.
+    const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
     const width = Math.max(1, Math.round(video.videoWidth * scale));
     const height = Math.max(1, Math.round(video.videoHeight * scale));
-    if (width !== frame.width || height !== frame.height) {
+    if (frame.width !== width || frame.height !== height) {
       frame.width = width;
       frame.height = height;
     }
     frameContext.drawImage(video, 0, 0, width, height);
     const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent);
     if (!isCurrent()) return;
-    if (image.width !== width || image.height !== height) {
-      image.width = width;
-      image.height = height;
-    }
-    imageContext.drawImage(frame, 0, 0);
-    image.hidden = false;
-    byId("stage").style.setProperty("--ratio", String(width / height));
     objects = result;
     renderScores();
     recordSample(source, frameTime);
@@ -289,6 +321,13 @@ async function classify() {
     console.error(error);
   } finally {
     busy = false;
+    if (source !== active || revision !== source.revision) {
+      scheduleAnalysis();
+    } else if (!video.paused || source.lastFrame !== video.currentTime) {
+      // Leave CPU headroom between passes and never accumulate old video frames.
+      const elapsed = performance.now() - started;
+      scheduleAnalysis(Math.max(200 - elapsed, Math.min(400, elapsed / 3)));
+    }
   }
 }
 
@@ -336,15 +375,13 @@ video.addEventListener("ended", () => {
 video.addEventListener("error", () => {
   if (active?.file && video.error) stop("Không đọc được video. Hãy thử MP4 hoặc WebM.");
 });
-video.addEventListener("seeking", () => {
-  if (!active?.file) return;
-  active.revision++;
-  active.lastFrame = -1;
-  objects = null;
-  image.hidden = true;
-  renderScores();
-});
+video.addEventListener("loadedmetadata", updateAspectRatio);
+video.addEventListener("resize", updateAspectRatio);
+video.addEventListener("seeking", resetFrame);
+for (const event of ["loadeddata", "playing", "pause", "seeked", "ended"]) {
+  video.addEventListener(event, () => scheduleAnalysis());
+}
+document.addEventListener("visibilitychange", resetFrame);
 
 window.addEventListener("pagehide", () => stop());
-setInterval(classify, 250);
 renderScores();

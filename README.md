@@ -1,6 +1,6 @@
 # SortLab
 
-Ứng dụng phát hiện nhiều vật trong toàn bộ khung hình webcam hoặc video. MIRA YOLO11n EXP-019 tìm vị trí rác. MobileNetV2 phân loại từng vùng vào bảy nhóm. Mỗi nhóm có một màu dùng chung cho khung, nhãn và thanh điểm. Khung nét đứt biểu thị dự đoán dưới ngưỡng. Thanh điểm lấy giá trị cao nhất trong các vật có cùng nhãn. Nhật ký lưu từng vật cùng tọa độ chuẩn hóa, tối đa một khung hình mỗi giây và 600 dòng gần nhất.
+Ứng dụng phát hiện nhiều vật trong toàn bộ khung hình webcam hoặc video. MIRA YOLO11n EXP-019 tìm vị trí rác. MobileNetV2 phân loại từng vùng vào bảy nhóm. Mỗi nhóm có một màu dùng chung cho khung, nhãn và thanh điểm. Khung nét đứt biểu thị dự đoán dưới ngưỡng. Thanh điểm lấy giá trị cao nhất trong các vật có cùng nhãn. Camera và video phát trực tiếp bằng trình phát của trình duyệt. Hai mô hình cập nhật viền ở nhịp riêng, thích ứng với thời gian xử lý của thiết bị. Nhật ký lưu từng vật cùng tọa độ chuẩn hóa, tối đa một khung hình mỗi giây và 600 dòng gần nhất.
 
 ## Chạy thử
 
