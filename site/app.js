@@ -91,19 +91,35 @@ focusArea.addEventListener("keydown", event => {
   changeTarget({ x: move(target.x, dx), y: move(target.y, dy) });
 });
 
-// Measure once per pass, then place each label along its own box. Prefer
-// an unobstructed top edge and try the other edges for tightly packed items.
-function positionTags() {
-  if (!objects?.length) return;
-  const width = marks.clientWidth;
-  const height = marks.clientHeight;
-  if (!width || !height) return;
-  const tags = [...marks.querySelectorAll(".object-tag")];
-  const sizes = tags.map(tag => ({ w: tag.offsetWidth, h: tag.offsetHeight }));
+// Measure only on a new prediction or resize. Between CNN passes, update
+// transforms without querying layout or rebuilding the seven score bars.
+let overlayWidth = 0;
+let overlayHeight = 0;
+let overlays = [];
+function measureOverlay() {
+  overlayWidth = marks.clientWidth;
+  overlayHeight = marks.clientHeight;
+  overlays = [...marks.querySelectorAll(".object-tag")].map((tag, i) => {
+    const box = tag.previousElementSibling;
+    const { left, right, top, bottom } = objects[i];
+    return { tag, box, w: tag.offsetWidth, h: tag.offsetHeight, baseW: right - left, baseH: bottom - top };
+  });
+  for (const { box, baseW, baseH } of overlays) {
+    box.style.width = baseW * 100 + "%";
+    box.style.height = baseH * 100 + "%";
+  }
+  positionOverlay();
+}
+
+function positionOverlay() {
+  const width = overlayWidth;
+  const height = overlayHeight;
+  if (!objects?.length || !width || !height) return;
   const placed = [];
-  tags.forEach((tag, index) => {
+  overlays.forEach(({ box, tag, w, h, baseW, baseH }, index) => {
     const { left, right, top, bottom } = objects[index];
-    const { w, h } = sizes[index];
+    box.style.transform = "translate3d(" + left * width + "px," + top * height + "px,0) " +
+      "scale(" + (right - left) / baseW + "," + (bottom - top) / baseH + ")";
     const xs = [left * width, right * width - w];
     const ys = [top * height - h, top * height, bottom * height - h, bottom * height];
     let best;
@@ -122,11 +138,10 @@ function positionTags() {
       if (!best.overlap) break;
     }
     placed.push(best);
-    tag.style.left = best.l + "px";
-    tag.style.top = best.t + "px";
+    tag.style.transform = "translate3d(" + best.l + "px," + best.t + "px,0)";
   });
 }
-new ResizeObserver(positionTags).observe(marks);
+new ResizeObserver(measureOverlay).observe(marks);
 
 function renderScores() {
   const cutoff = Number(threshold.value) / 100;
@@ -136,7 +151,7 @@ function renderScores() {
   let markIndex = 0;
   let accepted = 0;
   for (const object of objects ?? []) {
-    const { index, score, left, top, right, bottom } = object;
+    const { index, score } = object;
     const material = materials[index];
     const certain = score >= cutoff;
     if (certain) accepted++;
@@ -151,16 +166,12 @@ function renderScores() {
     }
     box.className = certain ? "object-box" : "object-box uncertain";
     box.style.setProperty("--material", material.color);
-    box.style.left = left * 100 + "%";
-    box.style.top = top * 100 + "%";
-    box.style.width = (right - left) * 100 + "%";
-    box.style.height = (bottom - top) * 100 + "%";
     tag.style.setProperty("--material", material.color);
     const title = material.name + " " + percent(score) + (certain ? "" : " ?");
     if (tag.textContent !== title) tag.textContent = title;
   }
   while (marks.children.length > markIndex) marks.lastElementChild.remove();
-  positionTags();
+  measureOverlay();
   const selected = target && objects?.[0];
   rows.forEach(({ track, fill, value }, index) => {
     const amount = percent(selected ? selected.values[index] : peaks[index]);
@@ -188,8 +199,9 @@ function recordSample(source, frameTime) {
   source.lastLog = now;
   const timestamp = new Date();
   for (const object of objects) {
+    const bounds = object.capture ?? object;
     history.push({
-      left: object.left, top: object.top, right: object.right, bottom: object.bottom,
+      left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom,
       score: object.score, values: object.values, name: materials[object.index].name,
       accepted: object.score >= Number(threshold.value) / 100,
       timestamp, mode: source.file ? "Video" : "Camera",
@@ -245,6 +257,7 @@ function exportCsv() {
 
 function stop(message = "Đã dừng nguồn hình ảnh.", leavingPage = false) {
   const previous = active;
+  stopMotion(previous);
   active = null;
   viewerTools.hidden = true;
   focusArea.hidden = true;
@@ -508,8 +521,62 @@ function scheduleAnalysis(delay = 0) {
   analysisTimer = setTimeout(classify, delay);
 }
 
+function stopMotion(source) {
+  if (!source?.motion) return;
+  if (source.motionId != null) {
+    if (video.requestVideoFrameCallback) video.cancelVideoFrameCallback(source.motionId);
+    else cancelAnimationFrame(source.motionId);
+  }
+  source.motionId = null;
+  source.motion = null;
+}
+
+function startMotion(source) {
+  const motion = new MotionTracker();
+  source.motion = motion;
+  let nextSample = 0;
+  function schedule() {
+    source.motionId = video.requestVideoFrameCallback
+      ? video.requestVideoFrameCallback(update)
+      : requestAnimationFrame(update);
+  }
+  function update(now) {
+    if (source.motion !== motion || active !== source) return;
+    source.motionId = null;
+    if (document.hidden || video.paused || video.ended || video.seeking) return;
+    schedule();
+    if (now < nextSample || video.readyState < 2 || (!motion.tracks.length && !motion.reference)) return;
+    const start = performance.now();
+    try {
+      motion.advance(video);
+      const visible = motion.visible();
+      if (objects && (objects.length !== visible.length || visible.some((o, i) => o !== objects[i]))) {
+        objects = visible;
+        renderScores();
+        updateAnalysisState(source);
+      } else {
+        positionOverlay();
+      }
+    } catch (error) {
+      // The in-flight CNN result can still be used if the preview is interrupted.
+      stopMotion(source);
+      console.warn(error);
+    }
+    nextSample = now + Math.max(30, Math.min(100, (performance.now() - start) * 8));
+  }
+  schedule();
+  return motion;
+}
+
+function updateAnalysisState(source) {
+  let summary = "Chưa thấy vật trong khung này.";
+  if (objects.length) summary = target ? "Đã chọn 1 vật." : objects.length + " vật trong khung này.";
+  byId("analysis-state").textContent = "Đã phân tích " + source.passes + " khung · " + summary;
+}
+
 function resetFrame() {
   if (!active) return;
+  stopMotion(active);
   active.revision++;
   active.lastFrame = -1;
   clearTimeout(analysisTimer);
@@ -560,22 +627,28 @@ async function classify() {
       frame.height = height;
     }
     frame.getContext("2d").drawImage(video, 0, 0, width, height);
-    const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target);
+    let motion = null;
+    if (!target && !video.paused && !video.ended) {
+      if (source.motion && source.motionId == null) stopMotion(source);
+      motion = source.motion ?? startMotion(source);
+    } else {
+      stopMotion(source);
+    }
+    const previous = motion ? motion.capture(frame) : [];
+    const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target, previous);
     if (!isCurrent()) return;
-    objects = result.map(object => applyExamples(object));
+    const samples = result.map(object => applyExamples(object));
+    objects = motion && motion === source.motion ? motion.commit(samples) : samples;
     [frame, resultFrame] = [resultFrame, frame];
     renderScores();
     source.failures = 0;
     source.passes++;
-    let summary = "Chưa thấy vật trong khung này.";
-    if (objects.length) {
-      summary = target ? "Đã chọn 1 vật." : objects.length + " vật trong khung này.";
-    }
-    byId("analysis-state").textContent = "Đã phân tích " + source.passes + " khung · " + summary;
+    updateAnalysisState(source);
     recordSample(source, frameTime);
   } catch (error) {
     if (isCurrent()) {
       console.error(error);
+      stopMotion(source);
       source.lastFrame = -1;
       source.failures++;
       objects = null;

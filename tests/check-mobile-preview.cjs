@@ -71,6 +71,82 @@ async function selectSide(page, side) {
   await checkSingle(page, side);
 }
 
+async function checkTracking(page) {
+  await page.evaluate(async () => {
+    await window.testClip;
+    window.movePair(0);
+  });
+  await page.waitForFunction(() => video.videoHeight === 480 && objects?.length === 2 &&
+    objects.some(o => o.index === 0 && o.bottom < 0.55) && objects.some(o => o.top > 0.45));
+  await page.evaluate(() => {
+    const detect = window.detectObjects;
+    window.detectObjects = async (...args) => {
+      window.detectObjects = detect;
+      const result = await detect(...args);
+      await new Promise(resolve => { window.finishPass = resolve; });
+      return result;
+    };
+  });
+  await page.waitForFunction(() => window.finishPass);
+  const report = await page.evaluate(async () => {
+    const initialPass = active.passes;
+    function positions() {
+      const area = byId("boxes").getBoundingClientRect();
+      return [...document.querySelectorAll(".object-box")].map(box => {
+        const rect = box.getBoundingClientRect();
+        return {
+          x: (rect.left + rect.width / 2 - area.left) * 640 / area.width,
+          y: (rect.top + rect.height / 2 - area.top) * 480 / area.height,
+          width: rect.width,
+          color: getComputedStyle(box).borderLeftColor
+        };
+      }).sort((a, b) => a.y - b.y);
+    }
+    const before = positions();
+    const errors = [];
+    for (let step = 1; step <= 12; step++) {
+      window.movePair(step);
+      await new Promise(resolve => video.requestVideoFrameCallback(() => video.requestVideoFrameCallback(resolve)));
+      const pair = positions();
+      if (pair.length !== 2 || pair.some((item, i) => item.color !== before[i].color)) {
+        throw Error("Lost or duplicated a moving object, or swapped its color");
+      }
+      for (const [i, item] of pair.entries()) {
+        const sign = i === 0 ? 1 : -1;
+        errors.push(Math.hypot(item.x - before[i].x - sign * step * 7, item.y - before[i].y - sign * step * 3));
+      }
+    }
+    for (const zoom of [1.04, 1.08, 1.12, 1.16]) {
+      window.movePair(12, zoom);
+      await new Promise(resolve => video.requestVideoFrameCallback(() => video.requestVideoFrameCallback(resolve)));
+    }
+    const zoomed = positions();
+    const scale = zoomed[0].width / before[0].width;
+    const fixed = zoomed[1].width / before[1].width;
+    for (const zoom of [1.12, 1.08, 1.04, 1]) {
+      window.movePair(12, zoom);
+      await new Promise(resolve => video.requestVideoFrameCallback(() => video.requestVideoFrameCallback(resolve)));
+    }
+    const passes = active.passes - initialPass;
+    window.finishPass();
+    return { initialPass, passes, scale, fixed, averageError: errors.reduce((a, b) => a + b, 0) / errors.length };
+  });
+  assert.equal(report.passes, 0);
+  assert.ok(report.averageError < 12, JSON.stringify(report));
+  assert.ok(Math.abs(report.scale - 1.16) < 0.075 && Math.abs(report.fixed - 1) < 0.075, JSON.stringify(report));
+  await page.waitForFunction(previous => active.passes > previous && objects?.length === 2, {}, report.initialPass);
+  assert.ok(await page.evaluate(() => objects.every(o => {
+    const x = (o.left + o.right) * 320;
+    return Math.abs(x - (o.index === 0 ? 229 : 411)) < 18;
+  })), "Late inference must not rewind the boxes");
+  await checkOverlay(page, false);
+  await page.evaluate(() => window.movePair(null));
+  await page.waitForFunction(() => objects?.length === 0 && !document.querySelector(".object-box"));
+  await page.evaluate(() => window.swapScene(false));
+  await page.waitForFunction(() => video.videoHeight === 240 && objects?.length >= 2);
+  console.log("Independent motion with CNN held, delayed results and object removal passed:", JSON.stringify(report));
+}
+
 async function main() {
   const root = path.resolve("dist");
   const server = http.createServer((request, response) => {
@@ -111,7 +187,16 @@ async function main() {
       scene.width = 640;
       scene.height = 240;
       const context = scene.getContext("2d");
+      window.movePair = (step, zoom = 1) => {
+        if (scene.height !== 480) scene.height = 480;
+        context.fillStyle = "#555";
+        context.fillRect(0, 0, 640, 480);
+        if (step === null) return;
+        context.drawImage(metal, 145 + 7 * step - 120 * zoom, 130 + 3 * step - 90 * zoom, 240 * zoom, 180 * zoom);
+        context.drawImage(plastic, 375 - 7 * step, 260 - 3 * step, 240, 180);
+      };
       window.swapScene = swapped => {
+        if (scene.height !== 240) scene.height = 240;
         context.drawImage(swapped ? plastic : metal, 0, 0, 320, 240);
         context.drawImage(swapped ? metal : plastic, 320, 0, 320, 240);
       };
@@ -156,6 +241,7 @@ async function main() {
 
     await checkOverlay(page, false);
     await page.waitForFunction(() => active.passes > 1);
+    await checkTracking(page);
     await page.click("#single");
     await page.waitForFunction(() => objects?.length === 1);
     await selectSide(page, "left");

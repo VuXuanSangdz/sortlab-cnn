@@ -19,7 +19,8 @@ async function main() {
   const classifier = await graph("material-features-v1.onnx");
   try {
     const vision = vm.runInNewContext(fs.readFileSync("site/vision.js", "utf8") +
-      "\n;({detectObjects, materials, selectBoxes})",
+      "\n" + fs.readFileSync("site/tracking.js", "utf8") +
+      "\n;({detectObjects, materials, selectBoxes, associateObjects, stabilize, recoveryBoxes})",
       { ort, Float32Array });
     assert.equal(new Set(vision.materials.map(material => material.color)).size, 7);
     const scene = createCanvas(1024, 384);
@@ -66,6 +67,23 @@ async function main() {
     }
     assert.equal(calls, 2, "Only the chosen region should be classified on each single-object pass");
     console.log("Single-object selection and one CNN classification per frame verified.");
+
+    // When two boxes overlap and their detection order reverses, preserve
+    // each visual identity instead of averaging scores across different objects.
+    const left = { left: 0.1, top: 0.2, right: 0.6, bottom: 0.8, area: 0.3, feature: [1, 0],
+      values: [0.76, 0.24], index: 0, score: 0.76, reliable: true };
+    const right = { ...left, left: 0.27, right: 0.77, feature: [0, 1], values: [0.1, 0.9], index: 1, score: 0.9 };
+    const newLeft = { ...left, left: 0.22, right: 0.72, values: [0.47, 0.53], index: 1, score: 0.53 };
+    const newRight = { ...right, left: 0.18, right: 0.68 };
+    const matches = vision.associateObjects([newRight, newLeft], [left, right]);
+    assert.equal(matches.get(newRight), right);
+    assert.equal(matches.get(newLeft), left);
+    assert.equal(vision.stabilize(newLeft, left).index, 0);
+    assert.equal(vision.associateObjects([newLeft, { ...newLeft }], [left]).size, 1);
+    assert.equal(vision.recoveryBoxes([left], []).length, 1);
+    assert.equal(vision.recoveryBoxes([{ ...left, recoveries: 2 }], []).length, 0);
+    assert.equal(vision.recoveryBoxes([{ ...left, reliable: false }], []).length, 0);
+    console.log("Overlap, label stability and bounded recovery verified.");
   } finally {
     await classifier.release();
     await detector.release();

@@ -98,9 +98,10 @@ summary { font-weight: 650; cursor: pointer; }
 #reticle { position: absolute; width: 18px; height: 18px; transform: translate(-50%, -50%); border: 2px solid white;
   border-radius: 50%; box-shadow: 0 0 0 1px #0008, inset 0 0 0 1px #0008; }
 #boxes { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
-.object-box { position: absolute; border: 3px solid var(--material); box-shadow: 0 0 0 1px #121c1c99; }
+.object-box, .object-tag { position: absolute; left: 0; top: 0; }
+.object-box { transform-origin: top left; border: 3px solid var(--material); box-shadow: 0 0 0 1px #121c1c99; }
 .object-box.uncertain { border-style: dashed; }
-.object-tag { position: absolute; z-index: 1; background: var(--material); color: #071614; border: 1px solid var(--material);
+.object-tag { z-index: 1; background: var(--material); color: #071614; border: 1px solid var(--material);
   padding: .12rem .28rem; border-radius: .18rem; font-size: clamp(.72rem, 1.6vw, .93rem); font-weight: 750;
   font-variant-numeric: tabular-nums; line-height: 1.25; white-space: nowrap; box-shadow: 0 1px 3px #0004;
   max-width: 100%; overflow: hidden; }

@@ -114,11 +114,12 @@ function previewExample() {
   const image = snapshot.image;
   const crop = byId("sample-crop");
   const context = crop.getContext("2d");
-  const w = (obj.right - obj.left) * image.width;
-  const h = (obj.bottom - obj.top) * image.height;
+  const bounds = obj.capture ?? obj;
+  const w = (bounds.right - bounds.left) * image.width;
+  const h = (bounds.bottom - bounds.top) * image.height;
   const scale = Math.min(crop.width / w, crop.height / h);
   context.clearRect(0, 0, crop.width, crop.height);
-  context.drawImage(image, obj.left * image.width, obj.top * image.height, w, h,
+  context.drawImage(image, bounds.left * image.width, bounds.top * image.height, w, h,
     (crop.width - w * scale) / 2, (crop.height - h * scale) / 2, w * scale, h * scale);
   byId("sample-label").value = String(obj.index);
 }

@@ -17,7 +17,11 @@ Kết nối repository GitHub với một Blueprint trên Render. Tệp `render.
 
 ## Mô hình
 
-Bộ phát hiện dùng [MIRA EXP-019](https://huggingface.co/Jeremy341/MIRA-AI) với ngưỡng phát hiện 0,25 và NMS theo IoU 0,5. Mô hình này được huấn luyện trên năm nhóm vật liệu. Khả năng định vị rác hữu cơ cần được kiểm tra riêng. Các vật che khuất nhau có thể bị bỏ sót.
+Bộ phát hiện dùng [MIRA EXP-019](https://huggingface.co/Jeremy341/MIRA-AI) với ngưỡng phát hiện chính 0,25 và NMS theo IoU 0,5. Mô hình này được huấn luyện trên năm nhóm vật liệu. Khả năng định vị rác hữu cơ cần được kiểm tra riêng. Các vật che khuất nhau có thể bị bỏ sót.
+
+Ở chế độ **Nhiều vật**, ứng dụng theo dõi vị trí và kích thước từng khung bằng các điểm có độ tương phản cao trên ảnh độ sáng có cạnh dài 192 pixel. Khi CNN trả kết quả, ứng dụng bù chuyển động từ lúc chụp ảnh và kết hợp điểm phân loại của các lần quan sát cùng vật. Nhật ký và mẫu học dùng vị trí vật trong ảnh gốc của lần phân tích. Đổi nguồn, tua video hoặc chuyển chế độ sẽ xóa trạng thái bám vật.
+
+Mỗi lần phân tích có thể kiểm tra thêm tối đa hai vùng. Với vùng có điểm phát hiện từ 0,08 đến dưới 0,25, ứng dụng yêu cầu bộ phân loại đồng ý với nhóm vật liệu ở mức từ 85% hoặc có vật tương tự đang được theo dõi tại đó. Khi bộ phát hiện bỏ sót vật, ứng dụng có thể kiểm tra lại vùng đã bám tối đa hai lượt liên tiếp bằng đặc trưng CNN mới.
 
 Bộ phân loại dùng trọng số [iAny Waste v1](https://huggingface.co/sengtha/iany-waste-v1) của iAny (E-KHMER Technology), giấy phép [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Mô hình tham chiếu [TrashNet](https://github.com/garythung/trashnet), Drinking Waste Classification và Waste Classification Data. Mô hình lấy đầu vào RGB NHWC 224 × 224, chuẩn hóa về [-1, 1] và trả bảy điểm softmax. Quy trình dựng khóa phiên bản trọng số và xác minh SHA-256 trước khi phát hành.
 

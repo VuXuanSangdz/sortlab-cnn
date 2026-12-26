@@ -25,7 +25,7 @@ function intersectionOverUnion(a, b) {
 }
 
 // The five YOLO material scores locate candidate objects. MobileNet assigns the final label.
-function decodeBoxes(tensor, mapping) {
+function decodeBoxes(tensor, mapping, minimum = 0.25) {
   const [batch, channels, anchors] = tensor.dims;
   if (batch !== 1 || channels !== 9 || !anchors || tensor.data.length !== channels * anchors) {
     throw new Error("Sai định dạng đầu ra của bộ phát hiện.");
@@ -35,10 +35,15 @@ function decodeBoxes(tensor, mapping) {
   const unit = value => Math.min(1, Math.max(0, value));
   for (let i = 0; i < anchors; i++) {
     let detectionScore = 0;
+    let group = -1;
     for (let channel = 4; channel < channels; channel++) {
-      detectionScore = Math.max(detectionScore, data[channel * anchors + i]);
+      const score = data[channel * anchors + i];
+      if (score > detectionScore) {
+        detectionScore = score;
+        group = channel - 4;
+      }
     }
-    if (!(detectionScore >= 0.25)) continue;
+    if (detectionScore < minimum) continue;
     const x = data[i] - mapping.x;
     const y = data[anchors + i] - mapping.y;
     const halfW = data[2 * anchors + i] / 2;
@@ -48,7 +53,7 @@ function decodeBoxes(tensor, mapping) {
     const top = unit((y - halfH) / mapping.h);
     const bottom = unit((y + halfH) / mapping.h);
     if (!(right > left && bottom > top)) continue;
-    candidates.push({ left, right, top, bottom, area: (right - left) * (bottom - top), detectionScore });
+    candidates.push({ left, right, top, bottom, area: (right - left) * (bottom - top), detectionScore, group });
   }
   const boxes = [];
   for (const candidate of candidates.sort((a, b) => b.detectionScore - a.detectionScore)) {
@@ -103,7 +108,30 @@ function selectBoxes(boxes, target, frame) {
   return [candidates.reduce((best, box) => distance(box) < distance(best) ? box : best)];
 }
 
-async function detectObjects(models, frame, detectorContext, materialContext, isCurrent, target = null) {
+// MIRA's five detector outputs are glass, metal, paper, plastic and trash.
+// Only use a weak proposal if the independent classifier strongly agrees,
+// or a visually similar object was already being tracked there.
+const detectorGroups = [1, 0, -1, 4, 2, 3, 3];
+
+function recoveryBoxes(previous, boxes) {
+  const recovered = [];
+  for (const old of previous) {
+    if (!old.reliable || old.recoveries >= 2) continue;
+    if (boxes.some(box => box.detectionScore >= 0.25 && intersectionOverUnion(old, box) > 0.35)) continue;
+    const { left, top, right, bottom, area, group } = old;
+    recovered.push({ left, top, right, bottom, area, group, detectionScore: 0,
+      recoveries: (old.recoveries || 0) + 1, reference: old.feature });
+  }
+  return recovered;
+}
+
+function featureSimilarity(a, b) {
+  let similarity = 0;
+  for (let i = 0; i < a.length; i++) similarity += a[i] * b[i];
+  return similarity;
+}
+
+async function detectObjects(models, frame, detectorContext, materialContext, isCurrent, target = null, previous = []) {
   const { detector, classifier } = models;
   const size = detector.inputMetadata[0].shape[2];
   if (!Number.isInteger(size) || size < 1 || size !== detector.inputMetadata[0].shape[3]) {
@@ -116,9 +144,20 @@ async function detectObjects(models, frame, detectorContext, materialContext, is
   const input = detectionTensor(detectorContext, frame, size, mapping);
   const output = await detector.run({ [detector.inputNames[0]]: input });
   const objects = [];
-  const boxes = decodeBoxes(output[detector.outputNames[0]], mapping);
-  for (const box of selectBoxes(boxes, target, frame)) {
+  const boxes = decodeBoxes(output[detector.outputNames[0]], mapping, target ? 0.25 : 0.08);
+  const candidates = target ? selectBoxes(boxes, target, frame) : [
+    ...boxes.filter(box => box.detectionScore >= 0.25),
+    ...recoveryBoxes(previous, boxes),
+    ...boxes.filter(box => box.detectionScore < 0.25)
+  ];
+  let extraCrops = 0;
+  for (const box of candidates) {
     if (!isCurrent()) break;
+    const weak = box.detectionScore < 0.25;
+    // A lower-confidence crop of the same object must not create another track.
+    if (weak && objects.some(item => intersectionOverUnion(item, box) > 0.35)) continue;
+    // Proposals are sorted by confidence. Bound additional mobile CPU work.
+    if (weak && ++extraCrops > 2) break;
     const crop = materialTensor(materialContext, frame, box);
     const result = await classifier.run({ [classifier.inputNames[0]]: crop });
     const values = Array.from(result[classifier.outputNames[0]].data);
@@ -132,7 +171,19 @@ async function detectObjects(models, frame, detectorContext, materialContext, is
     for (const value of raw) squared += value * value;
     const norm = Math.sqrt(squared);
     if (norm > 0) for (let j = 0; j < raw.length; j++) feature[j] = raw[j] / norm;
-    objects.push({ ...box, values, score, index: values.indexOf(score), feature });
+    const index = values.indexOf(score);
+    if (box.reference) {
+      // A missed detection requires a fresh, independently verified crop.
+      if (featureSimilarity(box.reference, feature) < 0.8) continue;
+      delete box.reference;
+    } else if (weak) {
+      const agrees = score >= 0.85 && detectorGroups[index] === box.group;
+      const tracked = previous.some(old => intersectionOverUnion(old, box) > 0.5 &&
+        featureSimilarity(old.feature, feature) > 0.72 &&
+        !objects.some(item => intersectionOverUnion(item, old) > 0.5));
+      if (!agrees && !tracked) continue;
+    }
+    objects.push({ ...box, values, score, index, feature });
   }
   return objects;
 }
