@@ -53,10 +53,10 @@ function separateRegions(a, b) {
     dy > 0.24 * Math.min(a.bottom - a.top, b.bottom - b.top);
 }
 
-// The five YOLO material scores locate candidate objects. MobileNet assigns the final label.
+// MIRA predicts five groups. A fine-tuned SortLab YOLO11 exports seven classes.
 function decodeBoxes(tensor, mapping, minimum = 0.25) {
   const [batch, channels, anchors] = tensor.dims;
-  if (batch !== 1 || channels !== 9 || !anchors || tensor.data.length !== channels * anchors) {
+  if (batch !== 1 || ![9,11].includes(channels) || !anchors || tensor.data.length !== channels * anchors) {
     throw new Error("Sai định dạng đầu ra của bộ phát hiện.");
   }
   const candidates = [];
@@ -82,7 +82,9 @@ function decodeBoxes(tensor, mapping, minimum = 0.25) {
     const top = unit((y - halfH) / mapping.h);
     const bottom = unit((y + halfH) / mapping.h);
     if (!(right > left && bottom > top)) continue;
-    candidates.push({ left, right, top, bottom, area: (right - left) * (bottom - top), detectionScore, group });
+    const detectedLabel = channels === 11 ? group : null;
+    if (detectedLabel !== null) group = detectorGroups[detectedLabel];
+    candidates.push({ left, right, top, bottom, area: (right - left) * (bottom - top), detectionScore, group, detectedLabel });
   }
   const boxes = [];
   for (const candidate of candidates.sort((a, b) => b.detectionScore - a.detectionScore)) {
@@ -151,6 +153,10 @@ const detectorGroups = [1, 0, -1, 4, 2, 3, 3];
 // has no precise material meaning and "plastic" covers two output classes.
 function combineScores(values, box) {
   const peak = Math.max(...values);
+  if (Number.isInteger(box.detectedLabel) && box.detectionScore >= 0.45 && peak < 0.8) {
+    const support = Math.min(0.36, box.detectionScore * 0.45) * Math.min(1, (0.8 - peak) / 0.2);
+    return values.map((v,i)=>v * (1-support) + (i===box.detectedLabel ? support : 0));
+  }
   if (box.detectionScore < 0.35 || box.group === 4 || peak >= 0.75) return values;
   const mass = values.reduce((sum, v, i) => sum + (detectorGroups[i] === box.group ? v : 0), 0);
   if (mass < 0.025) return values;
@@ -225,14 +231,16 @@ async function detectObjects(models, frame, detectorContext, materialContext, is
     if (rawValues.length !== materials.length || rawValues.some(v => !Number.isFinite(v) || v < 0 || v > 1)) {
       throw new Error("Sai điểm phân loại vật liệu.");
     }
-    const values = target ? rawValues : combineScores(rawValues, box);
-    const score = Math.max(...values);
     const raw = result.sortlab_features.data;
     const feature = new Float32Array(raw.length);
     let squared = 0;
     for (const value of raw) squared += value * value;
     const norm = Math.sqrt(squared);
     if (norm > 0) for (let j = 0; j < raw.length; j++) feature[j] = raw[j] / norm;
+    const learned = typeof SortCloud !== "undefined" && SortCloud.weights
+      ? SortHead.predict(rawValues, feature, SortCloud.weights) : rawValues;
+    const values = target ? learned : combineScores(learned, box);
+    const score = Math.max(...values);
     const index = values.indexOf(score);
     const duplicate = competing.some(item => featureSimilarity(item.feature, feature) > 0.8 &&
       (item.index === index || duplicateProposal(item, box)));

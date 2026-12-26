@@ -4,6 +4,13 @@ node_modules/
 *.zip
 *.pt
 *.onnx
+!models/sortlab-detector.onnx
+*.cache
+originals/
+features/
+images/
+labels/
+manifest.json
 __pycache__/
 datasets/
 runs/

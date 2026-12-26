@@ -15,6 +15,54 @@ Từ thư mục dự án, chạy `bash scripts/build.sh`. Bản dựng cần Bas
 
 Kết nối repository GitHub với một Blueprint trên Render. Tệp `render.yaml` khai báo Static Site, lệnh dựng `bash scripts/build.sh` và thư mục phát hành `dist`. Render phục vụ ứng dụng qua HTTPS. Trình duyệt yêu cầu quyền camera khi người dùng chọn Bật camera.
 
+## Kho huấn luyện chung
+
+Mở [SortLab Studio](https://sortlab-cnn.onrender.com/studio.html) bằng khóa quản trị. Người có khóa có thể đọc, thay đổi, tải xuống và xóa toàn bộ kho, huấn luyện và phát hành mô hình. Chỉ chia sẻ khóa với người được phép. Trang nhận dạng không yêu cầu khóa và không tự tải ảnh camera lên.
+
+1. Chọn **Thêm ảnh, video**. Ảnh JPEG, PNG, WebP được lưu thành JPEG tối đa 1.920 px ở cạnh dài. Video MP4, MOV hoặc WebM được lưu nguyên tệp, gồm cả âm thanh nếu có. Tối đa 24 MiB mỗi tệp. Nên dùng MP4 H.264 và cắt các cảnh riêng tư trước khi tải lên.
+2. Với video, di chuyển đến vị trí mong muốn và bấm **Lấy khung hiện tại**. Để gán nhãn nhiều thời điểm, lưu từng khung trước khi lấy khung tiếp theo.
+3. Chọn loại rác rồi kéo từ góc này sang góc đối diện. Có thể vẽ các khung chồng nhau. **Chọn và sửa** cho phép di chuyển, kéo các góc và sửa nhãn. Có thể dùng **Gợi ý bằng AI** rồi chỉnh từng vật. Mỗi khung tối đa 60 vật.
+4. **Lưu nháp** để xem lại trên thiết bị khác. **Duyệt và lưu** để đưa vào tập dữ liệu. Chỉ duyệt khi đã khoanh đủ các vật cần nhận dạng. Nếu có thay đổi đồng thời, tải lại bản mới trước khi chỉnh sửa.
+5. Trong **Huấn luyện và phát hành**, tạo một ứng viên, xem số mẫu và kết quả từng nhóm rồi quyết định phát hành hoặc giữ bản cũ. Có thể khôi phục bản đã phát hành trước đó hoặc về bản gốc.
+
+### Mô hình dùng chung
+
+Khi lưu, trình duyệt trích vector 1.280 chiều và bảy điểm ban đầu từ chính mô hình MobileNetV2 của trang nhận dạng. Máy chủ lưu ảnh, vùng khoanh, nhãn và đặc trưng trong PostgreSQL. Bộ huấn luyện chạy trong Node Worker, học một lớp tuyến tính hiệu chỉnh bảy log xác suất bằng 36 lượt gradient descent, cân bằng lớp và điều chuẩn L2. Phần trích đặc trưng CNN được giữ cố định. Trọng số công khai chỉ gồm ma trận 7 × 1.280, phiên bản và mã tương thích. Mẫu cá nhân trong trình duyệt vẫn được áp dụng sau mô hình chung.
+
+Cần ít nhất hai nhãn và hai tệp độc lập cho từng nhãn. Thuật toán cố gắng dành khoảng 20% số tệp để kiểm tra, bảo đảm mỗi nhãn có ở cả hai tập. Các khung cùng video đi chung một tập. Loại bỏ trùng khớp byte, nhưng cần tránh tải lên nhiều bản sao, ảnh chụp liên tiếp hoặc các đoạn cắt của cùng cảnh. Kho giữ nguyên cách chia đã dùng sau lần huấn luyện đầu tiên cho mỗi tệp. Nếu thiếu tệp độc lập cho một nhãn, hãy thêm nguồn mới. Giới hạn mỗi lần huấn luyện trên máy chủ miễn phí là 4.000 vùng đã duyệt.
+
+Chỉ có thể phát hành khi tỷ lệ dự đoán đúng tăng, log loss giảm, mỗi nhãn được đánh giá có ít nhất một mẫu đúng và số mẫu đúng của từng nhóm không giảm so với bản đang dùng. Việc sửa dữ liệu làm mất hiệu lực của ứng viên chưa phát hành. Thử trên các video độc lập trước khi dùng cho công việc thực tế. Kết quả phân loại trên vùng khoanh chưa đo khả năng phát hiện, độ bám khung hay tốc độ camera. Các nhãn chưa có trong tập kiểm tra chưa được đánh giá.
+
+Thiết bị kiểm tra phiên bản khi mở trang nhận dạng qua HTTPS, khi bắt đầu quét, quay lại trang và sau mỗi hai phút quét. Nếu máy chủ đang khởi động hoặc mất mạng, trang dùng trọng số gần nhất đã lưu hoặc bản gốc. Máy chủ không nhận ảnh hay video từ trang quét. Xóa tệp khỏi Studio không thu hồi các trọng số từng được phát hành. Hãy huấn luyện lại hoặc quay về bản gốc nếu cần.
+
+### Hạ tầng và sao lưu
+
+Blueprint riêng `training.render.yaml` quản lý dịch vụ Node.js và PostgreSQL tại Singapore. Chỉ tạo một lần. `DATABASE_URL` được Render liên kết nội bộ. `ADMIN_SHA256` là SHA-256 dạng hex của khóa ngẫu nhiên 32 byte mã hóa base64url, không có ký tự xuống dòng. Giữ tệp khóa bên ngoài repo. Thay giá trị băm trên Render khi cần đổi khóa. Khi đổi địa chỉ, cập nhật `WEB_ORIGIN`, `site/cloud.js` và URL trong các công cụ sao lưu, khôi phục.
+
+Gói [Render miễn phí](https://render.com/docs/free#free-postgres) có 1 GB, hết hạn sau 30 ngày. Kho hiện tại hết hạn lúc **01:24 ngày 26/01/2027 theo giờ Việt Nam** trừ khi thay đổi gói. Ứng dụng giới hạn dung lượng dữ liệu khoảng 620 MiB để chừa chỗ cho hệ quản trị. Tải **Tải bản sao ZIP** sau các đợt gán nhãn và trước khi hết hạn. Kiểm tra tệp giải nén được. ZIP riêng tư chứa tệp đã lưu, khung JPEG, nhãn YOLO, đặc trưng, thông tin chia tập, chỉ số và trọng số các phiên bản, không chứa khóa. Với kho lớn, dùng Node.js 22 để tải theo luồng.
+
+```sh
+node scripts/backup.cjs /path/to/SortLab-admin.txt SortLab.zip
+node scripts/restore.cjs /path/to/unpacked-archive /path/to/SortLab-admin.txt
+```
+
+Chỉ khôi phục từ bản sao đáng tin cậy vào một Studio còn trống. Lệnh khôi phục gửi lại tệp, nhãn, trạng thái duyệt và đặc trưng. Lịch sử và trọng số được giữ trong ZIP để đối chiếu. Sau khi khôi phục cần chia tập, huấn luyện và xét duyệt phiên bản mới. Nếu đã hết hạn cơ sở dữ liệu, phải có kho hoạt động trước khi khôi phục.
+
+### Huấn luyện lại bộ phát hiện bằng GPU
+
+Phần này tách riêng khỏi nút huấn luyện lớp phân loại. Công cụ dùng [Ultralytics YOLO11](https://docs.ultralytics.com/models/yolo11/) với trọng số ban đầu `yolo11n.pt` và chỉ đọc ảnh, nhãn của các tập đã duyệt trong ZIP. Dùng một môi trường Python riêng có PyTorch phù hợp với GPU. Có thể thay `0` bằng `cpu` nếu cần.
+
+```sh
+python -m pip install "ultralytics>=8.3,<9" "onnx>=1.16,<2"
+python scripts/train_detector.py SortLab.zip --device 0 --epochs 50 --output runs/trial1
+```
+
+Kiểm tra `report.json`, mAP50, mAP50–95, precision, recall và tốc độ trên video mục tiêu. Để thử cục bộ một ứng viên đã được duyệt, chạy `python scripts/train_detector.py --stage-reviewed runs/trial1`, sau đó chạy `bash scripts/build.sh`. Bước này yêu cầu đủ bảy nhóm ở cả hai tập. Chỉ sau khi kiểm tra mới đưa hai tệp `models/sortlab-detector.onnx` và `models/sortlab-detector.sha256` vào bản phát hành trang tĩnh. Dữ liệu huấn luyện và khóa riêng không được đưa lên GitHub. Khôi phục bộ phát hiện MIRA bằng cách gỡ hai tệp khỏi bản phát hành tiếp theo.
+
+### Kiểm thử Studio
+
+Chạy `npm ci --prefix server` rồi `npm test --prefix server` để kiểm tra API trên PostgreSQL cục bộ trong bộ nhớ. Để kiểm thử trình duyệt, dựng `dist`, cài `puppeteer-core@24.2.1` cho môi trường kiểm thử, đặt `CHROME_PATH` tới Chrome và chạy `node server/studio-test.cjs /path/to/fixtures` với ba tệp `metal.jpg`, `metal2.jpg`, `plastic.jpg` từ tập kiểm thử TrashNet. Dữ liệu minh họa chỉ dùng để kiểm tra luồng thao tác.
+
 ## Mô hình
 
 Bộ phát hiện dùng [MIRA EXP-019](https://huggingface.co/Jeremy341/MIRA-AI) với ngưỡng phát hiện chính 0,25. Thông thường, ứng dụng loại khung trùng khi IoU vượt 0,5. Ở chế độ nhiều vật, hai khung khác nhóm và có tâm đủ xa nhau có thể chồng lấn tới IoU 0,68. Mô hình này được huấn luyện trên năm nhóm vật liệu. Khả năng định vị rác hữu cơ cần được kiểm tra riêng. Các vật che khuất nhau có thể bị bỏ sót.

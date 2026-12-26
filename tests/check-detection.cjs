@@ -89,6 +89,10 @@ async function main() {
     assert.equal(vision.recoveryBoxes([{ ...left, recoveries: 2 }], []).length, 0);
     assert.equal(vision.recoveryBoxes([{ ...left, reliable: false }], []).length, 0);
     const geometry = { x: 0, y: 0, w: 100, h: 100 };
+    const own = vision.decodeBoxes({dims:[1,11,1],data:new Float32Array(
+      [35,45,22,35,0,0,0,0,0,0.93,0])},geometry);
+    assert.equal(own[0].detectedLabel,5);
+    assert.equal(own[0].group,3);
     const proposal = { dims: [1, 9, 3], data: new Float32Array([
       38, 51, 39, 50, 50, 50, 46, 46, 46, 55, 55, 55,
       0.87, 0, 0, 0, 0.85, 0.7, 0, 0, 0, 0, 0, 0, 0, 0, 0

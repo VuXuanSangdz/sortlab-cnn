@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#113a31">
+  <meta name="referrer" content="no-referrer">
+  <title>SortLab | Kho dữ liệu và huấn luyện</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="studio.css">
+  <script defer src="assets/ort.wasm.min.js"></script>
+  <script defer src="vision.js"></script>
+  <script defer src="head.js"></script>
+  <script defer src="cloud.js"></script>
+  <script defer src="studio.js"></script>
+</head>
+<body>
+<header><div class="container brand">
+  <b><i class="brand-mark" aria-hidden="true"></i>SortLab<span>.</span></b>
+  <nav><a href="./">Nhận dạng</a><button id="logout" hidden>Đăng xuất</button></nav>
+</div></header>
+<main class="container">
+  <form id="login" class="panel">
+    <span class="eyebrow">SORTLAB STUDIO</span>
+    <h1>Kho dữ liệu huấn luyện</h1>
+    <p>Tải ảnh và video, khoanh vùng từng vật rồi kiểm tra mô hình trước khi phát hành cho các thiết bị.</p>
+    <label for="password">Khóa quản trị</label>
+    <input id="password" required type="password" autocomplete="off" placeholder="Nhập khóa để mở kho riêng">
+    <button class="primary" type="submit">Mở kho dữ liệu</button>
+    <small>Chỉ trọng số của phiên bản được phát hành mới dùng chung. Khóa chỉ giữ trong bộ nhớ của thẻ này.</small>
+  </form>
+  <p id="notice" role="status" hidden></p>
+  <div id="workspace" hidden>
+    <div class="panel-heading">
+      <h1>Kho huấn luyện</h1>
+      <div class="actions">
+        <button id="refresh">Tải lại</button><button id="backup">Tải bản sao ZIP</button>
+        <input type="file" hidden multiple id="files" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.mov,.m4v">
+        <button class="primary" id="add">＋ Thêm ảnh, video</button>
+      </div>
+    </div>
+    <div class="summary-grid">
+      <div><small>Tệp gốc</small><b id="file-count">0</b></div>
+      <div><small>Khung đã duyệt</small><b id="frame-count">0</b></div>
+      <div><small>Vật đã duyệt</small><b id="box-count">0</b></div>
+      <div><small>Đang sử dụng</small><b id="active-model">Bản gốc</b></div>
+    </div>
+    <p id="quota"></p>
+    <div class="tabbar">
+      <button id="edit-tab" aria-pressed="true">Gán nhãn</button>
+      <button id="train-tab" aria-pressed="false">Huấn luyện và phát hành</button>
+    </div>
+    <section id="editor" class="editor">
+      <aside class="panel library">
+        <h2>Thư viện</h2>
+        <input type="search" id="filter" placeholder="Tìm theo tên tệp" aria-label="Tìm tên tệp">
+        <div id="library"></div>
+        <small>JPEG, PNG, WebP, MP4, MOV hoặc WebM. Tối đa 24 MB mỗi tệp. Ảnh được chuẩn hóa thành JPEG, cạnh dài tối đa 1.920 px. Video được lưu nguyên tệp.</small>
+      </aside>
+      <div class="panel stage-panel">
+        <div id="empty">
+          <span class="empty-icon" aria-hidden="true">＋</span>
+          <h2>Chọn ảnh hoặc video để gán nhãn</h2>
+          <p>Hãy dùng ảnh rõ nét có nhiều góc chụp, ánh sáng và khoảng cách khác nhau.</p>
+          <button id="pick">Chọn tệp từ thiết bị</button>
+        </div>
+        <div id="document" hidden>
+          <div class="panel-heading"><h2 id="file-name"></h2><button class="danger" id="remove-file">Xóa tệp</button></div>
+          <div id="film" hidden>
+            <video id="clip" preload="auto" muted playsinline controls></video>
+            <div class="actions"><button id="capture" class="primary">Lấy khung hiện tại</button><small>Di chuyển thanh thời gian để chọn từng cảnh.</small></div>
+            <div id="timeline"></div>
+          </div>
+          <div id="annotation" hidden>
+            <div class="panel-heading"><b id="stamp"></b><span class="pill" id="approval"></span></div>
+            <div class="board"><div id="surface">
+              <canvas id="photo" aria-label="Ảnh cần gán nhãn"></canvas>
+              <div id="regions"></div>
+            </div></div>
+            <div class="actions">
+              <button id="draw" aria-pressed="true">Vẽ khung</button>
+              <button id="move" aria-pressed="false">Chọn và sửa</button>
+              <button id="undo">Hoàn tác</button>
+              <button id="suggest">Gợi ý bằng AI</button>
+            </div>
+            <p id="hint"></p>
+            <label for="category">Loại rác</label>
+            <select id="category"></select>
+            <div id="objects"></div>
+            <div class="actions">
+              <button id="accept" class="primary">Duyệt và lưu</button>
+              <button id="draft">Lưu nháp</button>
+              <button id="remove-frame" class="danger">Xóa nhãn</button>
+            </div>
+            <small>Chỉ duyệt khi đã khoanh đủ vật và kiểm tra từng nhãn. Bản nháp chưa được dùng để học.</small>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="training" hidden>
+      <div class="panel">
+        <h2>Huấn luyện lại bộ phân loại</h2>
+        <p>Dùng ít nhất 2 loại rác và 2 tệp độc lập cho mỗi loại. Mọi khung của một video luôn thuộc cùng một tập. Nên có nhiều cảnh kiểm tra trước khi phát hành.</p>
+        <p>Hệ thống học lại lớp phân loại từ đặc trưng MobileNetV2. Để huấn luyện YOLO trên máy có GPU, tải bản sao ZIP chứa ảnh và nhãn tọa độ.</p>
+        <div class="actions"><button class="primary" id="train">Huấn luyện phiên bản mới</button><button id="reset">Trở về mô hình gốc</button></div>
+      </div>
+      <div class="panel">
+        <h2>Phiên bản mô hình</h2>
+        <p>Đánh giá trên các vùng khoanh trong tập kiểm tra. Chỉ cho phát hành khi tỷ lệ đúng tăng, sai số log giảm và mỗi nhóm được kiểm tra có ít nhất một mẫu đúng, không kém phiên bản trước. Kết quả này chưa đánh giá khả năng tìm vật của YOLO.</p>
+        <div id="versions"></div>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

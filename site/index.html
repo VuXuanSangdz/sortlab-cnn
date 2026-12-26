@@ -8,6 +8,8 @@
   <title>SortLab | Phân loại rác bằng CNN</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="assets/ort.wasm.min.js"></script>
+  <script defer src="head.js"></script>
+  <script defer src="cloud.js"></script>
   <script defer src="vision.js"></script>
   <script defer src="tracking.js"></script>
   <script defer src="learning.js"></script>
@@ -18,7 +20,7 @@
   <header>
     <div class="container brand">
       <b><i class="brand-mark" aria-hidden="true"></i>SortLab<span>.</span></b>
-      <nav><a href="#log">Nhật ký</a><a href="#model">Thông tin mô hình</a></nav>
+      <nav><a href="#log">Nhật ký</a><a href="studio.html" class="studio-link">Kho huấn luyện</a><a href="#model">Mô hình</a></nav>
     </div>
   </header>
 
@@ -83,6 +85,7 @@
           <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
         </div>
         <p id="example-status" role="status">Mẫu học được lưu trong trình duyệt trên thiết bị này.</p>
+        <p class="cloud-info"><span id="shared-model">Mô hình gốc</span> · <a href="studio.html">Gán nhãn và huấn luyện</a></p>
       </section>
 
       <section class="panel results" aria-labelledby="resultTitle">

@@ -70,8 +70,8 @@ function fit({ rows, current }) {
   }
   const model = Array.from(weights,v=>Number(v.toFixed(6)));
   const before = evaluate(val,current), after = evaluate(val,model);
-  const safe = after.accuracy >= before.accuracy && after.loss < before.loss - 1e-5 &&
-    after.correct.every((v,i)=>v>=before.correct[i]);
+  const safe = after.accuracy > before.accuracy && after.loss < before.loss - 1e-5 &&
+    after.correct.every((v,i)=>!after.total[i] || (v>0 && v>=before.correct[i]));
   return {weights:model,splits,metrics:{train:train.length,val:val.length,sources:Object.keys(splits).length,
     epochs,before,after,safe}};
 }

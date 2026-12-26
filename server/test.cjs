@@ -6,6 +6,10 @@ const db=require("./store.cjs");
 const head=require("../site/head.js");
 const api=require("./server.cjs");
 const token="test_".repeat(10);
+const fs=require("node:fs");
+const path=require("node:path");
+const os=require("node:os");
+const restore=require("../scripts/restore.cjs");
 function sample(label,prediction=1-label) {
   const values=Array(7).fill(0.01);
   values[label]=0.2;
@@ -37,13 +41,13 @@ test("Protected dataset, annotations, training gate, deployment, rollback and ar
   await post("/train",{},422);
   const jpg=i=>Buffer.concat([Buffer.from([255,216,255]),Buffer.alloc(42,i),Buffer.from([255,217])]);
   const upload=i=>call("/files","POST",jpg(i),200,"image/jpeg");
-  const path=i=>"/files/"+db.sha(jpg(i))+"/frames/0";
+  const framePath=i=>"/files/"+db.sha(jpg(i))+"/frames/0";
   for(let i=0;i<5;i++){
     await upload(i);
     const data={rev:0,approved:i<4,boxes:[sample(i%2)]};
-    await call(path(i),"PUT",data);
-    await call(path(i),"PUT",data,409);
-    await call(path(i),"PUT",{...data,rev:1,boxes:[{...sample(0),left:-1}]},400);
+    await call(framePath(i),"PUT",data);
+    await call(framePath(i),"PUT",data,409);
+    await call(framePath(i),"PUT",{...data,rev:1,boxes:[{...sample(0),left:-1}]},400);
     if(i===1) await post("/train",{},422);
   }
   assert.ok((await upload(0)).duplicate);
@@ -76,6 +80,21 @@ test("Protected dataset, annotations, training gate, deployment, rollback and ar
   assert.equal(Object.keys(archive).filter(k=>k.startsWith("labels/draft")).length,1);
   assert.equal(Object.keys(archive).filter(k=>k.startsWith("originals/")).length,7);
   assert.ok(archive["models/"+fresh.version+".json"]);
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"sortlab-test-"));
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+  for(const [name,bytes] of Object.entries(archive)){
+    const dest=path.join(tmp,name);
+    assert.ok(dest.startsWith(tmp+path.sep));
+    fs.mkdirSync(path.dirname(dest),{recursive:true});
+    fs.writeFileSync(dest,bytes);
+  }
+  const keyFile=path.join(tmp,"test-token");
+  fs.writeFileSync(keyFile,token);
+  await assert.rejects(restore(tmp,keyFile,base),/empty Studio/);
   await call("/files/"+draft.id,"DELETE",{revision:manifest.state.revision});
   assert.equal((await call("/state")).files.length,6);
+  // This database exists only in memory for the duration of the test.
+  await conn.exec("TRUNCATE sources, frames, models");
+  assert.equal(await restore(tmp,keyFile,base),7);
+  assert.equal((await call("/state")).files.find(f=>f.id===clip.id).frames.length,2);
 });

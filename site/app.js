@@ -463,6 +463,7 @@ byId("resume-camera").addEventListener("click", () => {
 
 async function prepareAnalysis(source) {
   if (!source || active !== source || source.loading) return;
+  syncSharedModel();
   source.loading = true;
   source.failures = 0;
   byId("retry-analysis").hidden = true;
@@ -483,6 +484,14 @@ async function prepareAnalysis(source) {
   }
 }
 byId("retry-analysis").addEventListener("click", () => prepareAnalysis(active));
+
+function syncSharedModel() {
+  SortCloud.sync(() => { if (active?.session) resetFrame(); });
+}
+syncSharedModel();
+window.addEventListener("pageshow", e => { if (e.persisted) syncSharedModel(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncSharedModel(); });
+setInterval(() => { if (active && !document.hidden) syncSharedModel(); }, 120000);
 
 async function start(file) {
   stop();
