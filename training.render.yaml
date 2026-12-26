@@ -1,0 +1,23 @@
+databases:
+  - name: sortlab-samples
+    plan: free
+    region: singapore
+    ipAllowList: []
+services:
+  - type: web
+    name: sortlab-training
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --omit=dev --prefix server
+    startCommand: node server/server.cjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sortlab-samples
+          property: connectionString
+      - key: ADMIN_SHA256
+        sync: false
+      - key: WEB_ORIGIN
+        value: https://sortlab-cnn.onrender.com
