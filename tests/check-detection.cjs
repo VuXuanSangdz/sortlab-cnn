@@ -37,6 +37,7 @@ async function main() {
     })));
     assert.ok(objects.some(obj => (obj.left + obj.right) / 2 < 0.5), "left-hand object");
     assert.ok(objects.some(obj => (obj.left + obj.right) / 2 > 0.5), "right-hand object");
+    assert.equal(objects.length, 2, "Weak subregions must not duplicate a detected object");
     for (const obj of objects) {
       assert.equal(obj.values.length, 7);
       assert.ok(obj.feature.length >= 16 && obj.feature.length <= 8192);

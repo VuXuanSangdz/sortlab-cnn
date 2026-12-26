@@ -17,11 +17,20 @@ function letterbox(width, height, size) {
   return { w, h, x: Math.floor((size - w) / 2), y: Math.floor((size - h) / 2) };
 }
 
-function intersectionOverUnion(a, b) {
+function intersectionArea(a, b) {
   const w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
   const h = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-  const overlap = w * h;
+  return w * h;
+}
+
+function intersectionOverUnion(a, b) {
+  const overlap = intersectionArea(a, b);
   return overlap / (a.area + b.area - overlap);
+}
+
+function duplicateProposal(a, b) {
+  const overlap = intersectionArea(a, b);
+  return overlap > 0.8 * Math.min(a.area, b.area) || overlap > 0.35 * (a.area + b.area - overlap);
 }
 
 // The five YOLO material scores locate candidate objects. MobileNet assigns the final label.
@@ -131,8 +140,9 @@ function featureSimilarity(a, b) {
   return similarity;
 }
 
-async function detectObjects(models, frame, detectorContext, materialContext, isCurrent, target = null, previous = []) {
+async function detectObjects(models, frame, detectorContext, materialContext, isCurrent, target = null, evidence = {}) {
   const { detector, classifier } = models;
+  const { previous = [], tentative = [] } = evidence;
   const size = detector.inputMetadata[0].shape[2];
   if (!Number.isInteger(size) || size < 1 || size !== detector.inputMetadata[0].shape[3]) {
     throw new Error("Sai kích thước đầu vào của bộ phát hiện.");
@@ -155,7 +165,7 @@ async function detectObjects(models, frame, detectorContext, materialContext, is
     if (!isCurrent()) break;
     const weak = box.detectionScore < 0.25;
     // A lower-confidence crop of the same object must not create another track.
-    if (weak && objects.some(item => intersectionOverUnion(item, box) > 0.35)) continue;
+    if (weak && objects.some(item => duplicateProposal(item, box))) continue;
     // Proposals are sorted by confidence. Bound additional mobile CPU work.
     if (weak && ++extraCrops > 2) break;
     const crop = materialTensor(materialContext, frame, box);
@@ -181,7 +191,11 @@ async function detectObjects(models, frame, detectorContext, materialContext, is
       const tracked = previous.some(old => intersectionOverUnion(old, box) > 0.5 &&
         featureSimilarity(old.feature, feature) > 0.72 &&
         !objects.some(item => intersectionOverUnion(item, old) > 0.5));
-      if (!agrees && !tracked) continue;
+      if (!agrees && !tracked) {
+        // Withhold a borderline candidate until a second, visually consistent pass.
+        if (box.detectionScore >= 0.16 && score >= 0.35) tentative.push({ ...box, feature });
+        continue;
+      }
     }
     objects.push({ ...box, values, score, index, feature });
   }

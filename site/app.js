@@ -634,8 +634,8 @@ async function classify() {
     } else {
       stopMotion(source);
     }
-    const previous = motion ? motion.capture(frame) : [];
-    const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target, previous);
+    const evidence = motion?.capture(frame);
+    const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target, evidence);
     if (!isCurrent()) return;
     const samples = result.map(object => applyExamples(object));
     objects = motion && motion === source.motion ? motion.commit(samples) : samples;

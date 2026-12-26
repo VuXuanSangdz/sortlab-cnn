@@ -200,6 +200,7 @@ class MotionTracker {
     this.context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     this.tracks = [];
     this.pending = [];
+    this.tentative = [];
   }
 
   capture(frame) {
@@ -209,7 +210,9 @@ class MotionTracker {
       ...track.box, reliable: track.error < 15 && track.template.offsets.length >= 10, track
     }));
     this.pending = [];
-    return this.previous;
+    const previous = this.previous.concat(this.tentative);
+    this.tentative = [];
+    return { previous, tentative: this.tentative };
   }
 
   advance(video) {
