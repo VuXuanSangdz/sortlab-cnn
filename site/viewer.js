@@ -125,12 +125,13 @@ function previewExample() {
 }
 
 byId("teach").addEventListener("click", () => {
-  if (!objects?.length || !canLearn) return;
+  const items = objects?.filter(object => !object.held);
+  if (!items?.length || !canLearn) return;
   const image = document.createElement("canvas");
   image.width = resultFrame.width;
   image.height = resultFrame.height;
   image.getContext("2d").drawImage(resultFrame, 0, 0);
-  snapshot = { image, items: objects.slice() };
+  snapshot = { image, items };
   const options = snapshot.items.map((obj, i) =>
     new Option("Vật " + (i + 1) + " · " + materials[obj.index].name + " " + percent(obj.score), String(i)));
   byId("sample-object").replaceChildren(...options);

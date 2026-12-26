@@ -71,6 +71,75 @@ async function selectSide(page, side) {
   await checkSingle(page, side);
 }
 
+async function checkOcclusion(page) {
+  // Replay the two real camera crops with controlled detector omissions.
+  const report = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 480;
+    const ctx = canvas.getContext("2d");
+    const tracker = new MotionTracker();
+    const crops = objects.map(o => o.capture ?? o).sort((a, b) => a.left - b.left);
+    function draw(step) {
+      ctx.fillStyle = "#555";
+      ctx.fillRect(0, 0, 640, 480);
+      return crops.map((crop, i) => {
+        const x = (i === 0 ? 50 + step * 10 : 350 - step * 6);
+        const y = 135 + step * 2 + i * 14;
+        ctx.drawImage(resultFrame, crop.left * resultFrame.width, crop.top * resultFrame.height,
+          (crop.right - crop.left) * resultFrame.width, (crop.bottom - crop.top) * resultFrame.height,
+          x, y, 224, 180);
+        return { ...crop, left: x / 640, right: (x + 224) / 640, top: y / 480, bottom: (y + 180) / 480,
+          area: 224 * 180 / (640 * 480) };
+      });
+    }
+    const both = draw(0);
+    tracker.capture(canvas);
+    const initial = tracker.commit(both);
+    tracker.capture(canvas);
+    tracker.commit(both);
+    for (let step = 1; step <= 10; step++) {
+      draw(step);
+      tracker.advance(canvas);
+    }
+    const overlapping = draw(10);
+    tracker.capture(canvas);
+    const missing = tracker.commit([overlapping[1]]);
+    const kept = missing.length === 2 && missing[0].held && missing[0].index === initial[0].index;
+    const apart = draw(9);
+    tracker.capture(canvas);
+    const restored = tracker.commit([apart[1], apart[0]]);
+    const same = restored.length === 2 && restored.every((o, i) =>
+      o.id === initial[i].id && o.index === initial[i].index && !o.held);
+    // Simulate a slower phone without depending on host CPU speed.
+    tracker.lastCommit -= 800;
+    for (const track of tracker.tracks) track.lastSeen -= 1250;
+    tracker.capture(canvas);
+    const slow = tracker.commit([]);
+    const stayed = slow.length === 2 && slow.every(o => o.held);
+    for (const track of tracker.tracks) track.lastSeen -= 850;
+    const timeLimit = tracker.visible().length === 0;
+    tracker.capture(canvas);
+    tracker.commit(apart);
+    tracker.capture(canvas);
+    tracker.commit(apart);
+    for (let gap = 0; gap < 4; gap++) {
+      tracker.capture(canvas);
+      tracker.commit([]);
+    }
+    const expired = tracker.visible().length === 0;
+    tracker.capture(canvas);
+    const again = tracker.commit([apart[1], apart[0]]);
+    const reacquired = again.length === 2 && again.every((o, i) =>
+      o.id === initial[i].id && o.index === initial[i].index && !o.held);
+    return { kept, same, stayed, timeLimit, expired, reacquired };
+  });
+  assert.deepEqual(report, {
+    kept: true, same: true, stayed: true, timeLimit: true, expired: true, reacquired: true
+  });
+  console.log("Partial occlusion, track identity, recovery and expiry verified.");
+}
+
 async function checkTracking(page) {
   await page.evaluate(async () => {
     await window.testClip;
@@ -78,6 +147,7 @@ async function checkTracking(page) {
   });
   await page.waitForFunction(() => video.videoHeight === 480 && objects?.length === 2 &&
     objects.some(o => o.index === 0 && o.bottom < 0.55) && objects.some(o => o.top > 0.45));
+  await checkOcclusion(page);
   await page.evaluate(() => {
     const detect = window.detectObjects;
     window.detectObjects = async (...args) => {

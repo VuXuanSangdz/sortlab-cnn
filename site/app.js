@@ -147,15 +147,17 @@ function renderScores() {
   const cutoff = Number(threshold.value) / 100;
   byId("cutoff").textContent = percent(cutoff);
   const peaks = materials.map(() => 0);
-  byId("teach").disabled = !canLearn || !objects?.length;
+  byId("teach").disabled = !canLearn || !objects?.some(item => !item.held);
   let markIndex = 0;
   let accepted = 0;
+  let held = 0;
   for (const object of objects ?? []) {
     const { index, score } = object;
     const material = materials[index];
-    const certain = score >= cutoff;
+    const certain = !object.held && score >= cutoff;
+    if (object.held) held++;
     if (certain) accepted++;
-    peaks[index] = Math.max(peaks[index], score);
+    if (!object.held) peaks[index] = Math.max(peaks[index], score);
     let box = marks.children[markIndex++];
     let tag = marks.children[markIndex++];
     if (!box) {
@@ -167,7 +169,7 @@ function renderScores() {
     box.className = certain ? "object-box" : "object-box uncertain";
     box.style.setProperty("--material", material.color);
     tag.style.setProperty("--material", material.color);
-    const title = material.name + " " + percent(score) + (certain ? "" : " ?");
+    const title = material.name + " " + percent(score) + (object.held ? " · Đang bám" : certain ? "" : " ?");
     if (tag.textContent !== title) tag.textContent = title;
   }
   while (marks.children.length > markIndex) marks.lastElementChild.remove();
@@ -189,16 +191,19 @@ function renderScores() {
     confidence.textContent = accepted ? "Đạt ngưỡng nhận dạng" : "Chưa chắc chắn · Dưới ngưỡng";
   } else {
     label.textContent = objects.length + " vật được phát hiện";
-    confidence.textContent = accepted + " vật đạt ngưỡng · " + (objects.length - accepted) + " vật chưa chắc chắn";
+    confidence.textContent = accepted + " vật đạt ngưỡng · " + (objects.length - accepted - held) +
+      " vật chưa chắc chắn" + (held ? " · " + held + " vật đang được theo dõi" : "");
   }
 }
 
 function recordSample(source, frameTime) {
   const now = performance.now();
-  if (!objects.length || now - source.lastLog < 1000) return;
+  if (now - source.lastLog < 1000) return;
+  const measured = objects.filter(object => !object.held);
+  if (!measured.length) return;
   source.lastLog = now;
   const timestamp = new Date();
-  for (const object of objects) {
+  for (const object of measured) {
     const bounds = object.capture ?? object;
     history.push({
       left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom,
@@ -210,7 +215,7 @@ function recordSample(source, frameTime) {
     });
   }
   if (history.length > historyLimit) history.splice(0, history.length - historyLimit);
-  totalSamples += objects.length;
+  totalSamples += measured.length;
   byId("export").disabled = false;
   byId("summary").textContent = "Đã ghi " + totalSamples + " mẫu · " + history.length + " mẫu trong CSV · Bảng hiển thị 8 mẫu gần nhất.";
   const displayRows = history.slice(-8).reverse().map(entry => {

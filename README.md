@@ -17,9 +17,11 @@ Kết nối repository GitHub với một Blueprint trên Render. Tệp `render.
 
 ## Mô hình
 
-Bộ phát hiện dùng [MIRA EXP-019](https://huggingface.co/Jeremy341/MIRA-AI) với ngưỡng phát hiện chính 0,25 và NMS theo IoU 0,5. Mô hình này được huấn luyện trên năm nhóm vật liệu. Khả năng định vị rác hữu cơ cần được kiểm tra riêng. Các vật che khuất nhau có thể bị bỏ sót.
+Bộ phát hiện dùng [MIRA EXP-019](https://huggingface.co/Jeremy341/MIRA-AI) với ngưỡng phát hiện chính 0,25. Thông thường, ứng dụng loại khung trùng khi IoU vượt 0,5. Ở chế độ nhiều vật, hai khung khác nhóm và có tâm đủ xa nhau có thể chồng lấn tới IoU 0,68. Mô hình này được huấn luyện trên năm nhóm vật liệu. Khả năng định vị rác hữu cơ cần được kiểm tra riêng. Các vật che khuất nhau có thể bị bỏ sót.
 
-Ở chế độ **Nhiều vật**, ứng dụng theo dõi vị trí và kích thước từng khung bằng các điểm có độ tương phản cao trên ảnh độ sáng có cạnh dài 192 pixel. Khi CNN trả kết quả, ứng dụng bù chuyển động từ lúc chụp ảnh và kết hợp điểm phân loại của các lần quan sát cùng vật. Nhật ký và mẫu học dùng vị trí vật trong ảnh gốc của lần phân tích. Đổi nguồn, tua video hoặc chuyển chế độ sẽ xóa trạng thái bám vật.
+Ở chế độ **Nhiều vật**, ứng dụng theo dõi vị trí và kích thước từng khung bằng các điểm có độ tương phản cao trên ảnh độ sáng có cạnh dài 192 pixel. Bộ theo dõi ưu tiên điểm nằm ngoài vùng chồng lấn và dùng thuật toán Hungarian để ghép từng vùng phát hiện với một vật đã quan sát. Điểm ghép dựa trên độ chồng lấn, đặc trưng ảnh và nhãn. Khi hai vật ở sát nhau, ứng dụng đòi hỏi nhiều lần quan sát nhất quán hơn trước khi đổi nhãn. Với dự đoán thiếu chắc chắn, điểm vật liệu của MIRA có thể đóng góp tối đa 36% vào điểm phân loại trước khi áp dụng mẫu học.
+
+Nếu tạm mất phát hiện nhưng các điểm ảnh vẫn khớp, nhãn **Đang bám** kèm độ tin cậy của lần nhận dạng gần nhất xuất hiện tối đa 3 lượt phân tích. Giới hạn thời gian thay đổi từ 1,1 đến 2 giây theo tốc độ xử lý của thiết bị. Sau khi ẩn khung, hệ thống có thể ghép lại vật vừa mất khi có phát hiện mới khớp cả vị trí và đặc trưng ảnh trong vòng 2,4 giây kể từ lần xác nhận. Thanh điểm, nhật ký, tệp CSV và mẫu học chỉ dùng các vùng vừa được phân loại. Đổi nguồn, tua video hoặc chuyển chế độ sẽ xóa trạng thái bám vật.
 
 Mỗi lần phân tích có thể kiểm tra thêm tối đa hai vùng. Với vùng có điểm phát hiện từ 0,08 đến dưới 0,25, ứng dụng yêu cầu bộ phân loại đồng ý với nhóm vật liệu ở mức từ 85% hoặc tìm thấy vùng có vị trí và đặc trưng tương đồng ở lần phân tích liền trước. Khi bộ phát hiện bỏ sót vật, ứng dụng có thể kiểm tra lại vùng đã bám tối đa hai lượt liên tiếp bằng đặc trưng CNN mới.
 

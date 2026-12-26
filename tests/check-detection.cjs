@@ -20,7 +20,7 @@ async function main() {
   try {
     const vision = vm.runInNewContext(fs.readFileSync("site/vision.js", "utf8") +
       "\n" + fs.readFileSync("site/tracking.js", "utf8") +
-      "\n;({detectObjects, materials, selectBoxes, associateObjects, stabilize, recoveryBoxes})",
+      "\n;({detectObjects, materials, selectBoxes, associateObjects, stabilize, recoveryBoxes, decodeBoxes, spansNeighbors, verifiedCandidate})",
       { ort, Float32Array });
     assert.equal(new Set(vision.materials.map(material => material.color)).size, 7);
     const scene = createCanvas(1024, 384);
@@ -84,6 +84,28 @@ async function main() {
     assert.equal(vision.recoveryBoxes([left], []).length, 1);
     assert.equal(vision.recoveryBoxes([{ ...left, recoveries: 2 }], []).length, 0);
     assert.equal(vision.recoveryBoxes([{ ...left, reliable: false }], []).length, 0);
+    const geometry = { x: 0, y: 0, w: 100, h: 100 };
+    const proposal = { dims: [1, 9, 3], data: new Float32Array([
+      38, 51, 39, 50, 50, 50, 46, 46, 46, 55, 55, 55,
+      0.87, 0, 0, 0, 0.85, 0.7, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]) };
+    assert.equal(vision.decodeBoxes(proposal, geometry, 0.08).length, 2,
+      "Keep neighboring materials while suppressing a second label at the same center");
+    const merged = { left: 0.05, right: 0.85, top: 0.15, bottom: 0.85, area: 0.56 };
+    assert.equal(vision.spansNeighbors(merged, [left, right]), true);
+    assert.equal(vision.spansNeighbors(merged, [left]), false);
+    const borderline = { ...right, reliable: false, tentative: true, group: 0 };
+    assert.equal(vision.verifiedCandidate([left, borderline], [], borderline, right.feature, 4), false);
+    assert.equal(vision.verifiedCandidate([left, borderline], [], borderline, right.feature, 1), true);
+    assert.equal(vision.verifiedCandidate([left, right], [], borderline, right.feature, 4), true);
+    const misleading = { ...left, index: 1, score: 0.99, values: [0.01, 0.99] };
+    let stable = left;
+    for (let frame = 0; frame < 3; frame++) {
+      stable = vision.stabilize(misleading, stable, true);
+      assert.equal(stable.index, left.index);
+    }
+    stable = vision.stabilize(misleading, stable, false);
+    assert.equal(stable.index, 1, "Repeated clean evidence can correct the original label");
     console.log("Overlap, label stability and bounded recovery verified.");
   } finally {
     await classifier.release();
