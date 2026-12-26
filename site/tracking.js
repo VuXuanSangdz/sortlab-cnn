@@ -259,7 +259,9 @@ function associateObjects(samples, previous) {
 function stabilize(sample, old, crowded = false) {
   const overlap = intersectionOverUnion(old, sample);
   const clipped = crowded && old.reliable && sample.area < old.area * 0.87;
-  const amount = clipped ? 0.9 : overlap > 0.8 ? 0.55 : 0.2;
+  // A reidentified object can have moved while hidden. Its old appearance
+  // and label are useful, but the new detection must determine its bounds.
+  const amount = old.lost ? 0 : clipped ? 0.9 : overlap > 0.8 ? 0.55 : 0.2;
   const box = { ...sample };
   for (const edge of ["left", "right", "top", "bottom"]) {
     box[edge] += (old[edge] - box[edge]) * amount;

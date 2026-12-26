@@ -80,6 +80,10 @@ async function main() {
     assert.equal(matches.get(newRight), right);
     assert.equal(matches.get(newLeft), left);
     assert.equal(vision.stabilize(newLeft, left).index, 0);
+    const foundAgain = vision.stabilize(newLeft, { ...left, lost: true });
+    assert.equal(foundAgain.index, left.index);
+    assert.equal(foundAgain.left, newLeft.left);
+    assert.equal(foundAgain.right, newLeft.right);
     assert.equal(vision.associateObjects([newLeft, { ...newLeft }], [left]).size, 1);
     assert.equal(vision.recoveryBoxes([left], []).length, 1);
     assert.equal(vision.recoveryBoxes([{ ...left, recoveries: 2 }], []).length, 0);
