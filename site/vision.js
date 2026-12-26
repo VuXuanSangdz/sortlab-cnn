@@ -1,13 +1,13 @@
 "use strict";
 
 const materials = [
-  { name: "Lon kim loại", color: "#cf7911" },
-  { name: "Thủy tinh", color: "#00899a" },
-  { name: "Hữu cơ", color: "#39863a" },
-  { name: "Rác khác", color: "#8352b0" },
-  { name: "Giấy", color: "#966040" },
-  { name: "Chai nhựa", color: "#2c65cc" },
-  { name: "Nhựa khác", color: "#c43c76" }
+  { name: "Lon kim loại", color: "#ffcb3e" },
+  { name: "Thủy tinh", color: "#18d2ce" },
+  { name: "Hữu cơ", color: "#41db7a" },
+  { name: "Rác khác", color: "#b58aff" },
+  { name: "Giấy", color: "#ff9140" },
+  { name: "Chai nhựa", color: "#459aff" },
+  { name: "Nhựa khác", color: "#ff657d" }
 ];
 
 function letterbox(width, height, size) {
@@ -88,7 +88,22 @@ function materialTensor(context, frame, box) {
   return new ort.Tensor("float32", rgb, [1, 224, 224, 3]);
 }
 
-async function detectObjects(models, frame, detectorContext, materialContext, isCurrent) {
+// Prefer a box under the target. Distances use image pixels so portrait and
+// landscape video select the visually closest center, even at the edges.
+function selectBoxes(boxes, target, frame) {
+  if (!target || boxes.length < 2) return boxes;
+  const hits = boxes.filter(box => target.x >= box.left && target.x <= box.right &&
+    target.y >= box.top && target.y <= box.bottom);
+  const candidates = hits.length ? hits : boxes;
+  function distance(box) {
+    const dx = ((box.left + box.right) / 2 - target.x) * frame.width;
+    const dy = ((box.top + box.bottom) / 2 - target.y) * frame.height;
+    return dx * dx + dy * dy;
+  }
+  return [candidates.reduce((best, box) => distance(box) < distance(best) ? box : best)];
+}
+
+async function detectObjects(models, frame, detectorContext, materialContext, isCurrent, target = null) {
   const { detector, classifier } = models;
   const size = detector.inputMetadata[0].shape[2];
   if (!Number.isInteger(size) || size < 1 || size !== detector.inputMetadata[0].shape[3]) {
@@ -101,7 +116,8 @@ async function detectObjects(models, frame, detectorContext, materialContext, is
   const input = detectionTensor(detectorContext, frame, size, mapping);
   const output = await detector.run({ [detector.inputNames[0]]: input });
   const objects = [];
-  for (const box of decodeBoxes(output[detector.outputNames[0]], mapping)) {
+  const boxes = decodeBoxes(output[detector.outputNames[0]], mapping);
+  for (const box of selectBoxes(boxes, target, frame)) {
     if (!isCurrent()) break;
     const crop = materialTensor(materialContext, frame, box);
     const result = await classifier.run({ [classifier.inputNames[0]]: crop });

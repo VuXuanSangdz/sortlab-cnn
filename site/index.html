@@ -16,36 +16,41 @@
 <body>
   <header>
     <div class="container brand">
-      <b>SortLab<span>.</span></b>
-      <a href="#model">Thông tin mô hình</a>
+      <b><i class="brand-mark" aria-hidden="true"></i>SortLab<span>.</span></b>
+      <nav><a href="#log">Nhật ký</a><a href="#model">Thông tin mô hình</a></nav>
     </div>
   </header>
 
   <main class="container">
     <h1>Nhận dạng rác thải</h1>
-    <p class="intro">Phát hiện và phân loại nhiều vật theo từng khung hình từ webcam hoặc video.</p>
 
     <div class="workbench">
-      <section class="panel" aria-labelledby="sourceTitle">
-        <div class="panel-heading">
-          <h2 id="sourceTitle">Nguồn hình ảnh</h2>
-          <span id="mode" class="mode">Đang chờ</span>
-        </div>
+      <section class="panel scanner" aria-label="Quét rác thải">
         <div id="viewer">
+          <div class="scan-header">
+            <div class="switcher" role="group" aria-label="Chế độ nhận dạng" aria-describedby="mode-help">
+              <button type="button" id="single" aria-pressed="false"><i class="one-icon" aria-hidden="true"></i>Một vật</button>
+              <button type="button" id="multi" aria-pressed="true"><i class="many-icon" aria-hidden="true"></i>Nhiều vật</button>
+            </div>
+            <span id="mode" class="mode">Đang chờ</span>
+          </div>
+          <p id="mode-help">Quét toàn khung hình và gắn nhãn cho từng vật.</p>
           <div class="viewer-space">
             <div class="preview" id="stage">
               <div id="placeholder">
-                <div class="target" aria-hidden="true"></div>
-                <strong>Chọn camera hoặc video</strong>
-                <p>Đặt các vật trong tầm nhìn của camera.</p>
+                <div class="target" aria-hidden="true"><i class="camera-icon"></i></div>
+                <strong>Bật camera hoặc mở video để bắt đầu</strong>
               </div>
               <video id="preview" aria-label="Khung hình phân loại" muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback controlslist="nofullscreen noremoteplayback" hidden></video>
+              <button type="button" id="focus-area" hidden aria-label="Chọn điểm nhận dạng bằng cách chạm hoặc dùng phím mũi tên. Phím Home đưa điểm về giữa.">
+                <span id="reticle" aria-hidden="true"></span>
+              </button>
               <div id="boxes" aria-label="Các vật phát hiện"></div>
             </div>
           </div>
           <p id="analysis-state" hidden></p>
           <p id="status" role="status">Khung hình được xử lý trong trình duyệt.</p>
-          <div class="viewer-tools">
+          <div class="viewer-tools" hidden>
             <button id="expand" type="button" aria-pressed="false" disabled>Toàn màn hình</button>
             <button id="resume-camera" type="button" hidden>Tiếp tục camera</button>
             <button id="retry-analysis" type="button" hidden>Thử lại nhận dạng</button>
@@ -71,9 +76,9 @@
           </dialog>
         </div>
         <div class="actions">
-          <button type="button" id="camera">Bật camera</button>
-          <button type="button" id="upload">Mở video</button>
-          <button type="button" id="stop" disabled>Dừng</button>
+          <button type="button" id="camera"><i class="camera-icon" aria-hidden="true"></i>Bật camera</button>
+          <button type="button" id="upload"><i class="video-icon" aria-hidden="true"></i>Mở video</button>
+          <button type="button" id="stop" disabled><i class="stop-icon" aria-hidden="true"></i>Dừng</button>
           <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
         </div>
         <p id="example-status" role="status">Mẫu học được lưu trong trình duyệt trên thiết bị này.</p>
@@ -82,11 +87,10 @@
       <section class="panel results" aria-labelledby="resultTitle">
         <h2 id="resultTitle">Kết quả phân loại</h2>
         <div class="prediction">
-          <span>Trong khung hình</span>
           <strong id="label">Chờ khung hình</strong>
-          <span id="confidence">—</span>
+          <span id="confidence"></span>
         </div>
-        <p class="score-help">Mỗi thanh hiển thị điểm phân loại cao nhất của các vật mang nhãn đó.</p>
+        <p class="score-help" id="score-help"></p>
         <ul id="scores" aria-label="Điểm dự đoán theo nhóm"></ul>
         <div class="threshold">
           <label for="threshold">Ngưỡng chấp nhận</label>
@@ -96,7 +100,7 @@
       </section>
     </div>
 
-    <section class="panel log" aria-labelledby="logTitle">
+    <section class="panel log" id="log" aria-labelledby="logTitle">
       <div class="panel-heading">
         <h2 id="logTitle">Nhật ký dự đoán</h2>
         <button id="export" type="button" disabled>Tải CSV</button>
@@ -104,7 +108,7 @@
       <p id="summary">Chưa có mẫu. Mỗi giây lấy tối đa một khung hình, mỗi vật một dòng. Giữ 600 dòng gần nhất.</p>
       <div class="scroll">
         <table>
-          <thead><tr><th scope="col">Thời điểm</th><th scope="col">Nguồn</th><th scope="col">Nhóm dự đoán</th><th scope="col">Điểm</th><th scope="col">Trạng thái</th></tr></thead>
+          <thead><tr><th scope="col">Thời điểm</th><th scope="col">Nguồn</th><th scope="col">Chế độ</th><th scope="col">Nhóm dự đoán</th><th scope="col">Độ tin cậy</th><th scope="col">Trạng thái</th></tr></thead>
           <tbody id="history"></tbody>
         </table>
       </div>

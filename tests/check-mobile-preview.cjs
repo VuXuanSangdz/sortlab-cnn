@@ -26,6 +26,10 @@ async function checkOverlay(page, expanded) {
     const boxes = [...overlay.querySelectorAll(".object-box")];
     const fills = [...document.querySelectorAll("#scores .fill")];
     if (boxes.length < 2 || new Set(fills.map(fill => getComputedStyle(fill).backgroundColor)).size !== 7) return false;
+    const tags = [...overlay.querySelectorAll(".object-tag")].map(tag => tag.getBoundingClientRect());
+    if (tags.some((a, i) => tags.slice(i + 1).some(b =>
+      Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 &&
+      Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1))) return false;
     return boxes.length === objects.length && boxes.every((box, i) => {
       const obj = objects[i];
       const rect = box.getBoundingClientRect();
@@ -36,10 +40,35 @@ async function checkOverlay(page, expanded) {
         near(rect.right, area.left + obj.right * area.width) &&
         near(rect.bottom, area.top + obj.bottom * area.height) &&
         parseFloat(border.borderLeftWidth) >= 1 &&
+        tag.textContent.includes(materials[obj.index].name + " " + percent(obj.score)) &&
+        tags[i].left >= area.left - 1 && tags[i].top >= area.top - 1 &&
+        tags[i].right <= area.right + 1 && tags[i].bottom <= area.bottom + 1 &&
+        border.borderLeftColor === getComputedStyle(tag).backgroundColor &&
         border.borderLeftColor === getComputedStyle(fills[obj.index]).backgroundColor &&
         border.borderLeftColor === getComputedStyle(tag).borderLeftColor;
     });
   }, { timeout: 15000 }, expanded);
+}
+
+async function checkSingle(page, side) {
+  await page.waitForFunction(expected => {
+    if (byId("single").getAttribute("aria-pressed") !== "true" || byId("focus-area").hidden ||
+        objects?.length !== 1 || document.querySelectorAll(".object-box").length !== 1) return false;
+    const item = objects[0];
+    const center = (item.left + item.right) / 2;
+    return (expected === "left" ? center < 0.5 : center > 0.5) &&
+      byId("label").textContent === materials[item.index].name + " · " + percent(item.score) &&
+      rows.every((row, i) => row.value.textContent === percent(item.values[i]));
+  }, { timeout: 20000 }, side);
+}
+
+async function selectSide(page, side) {
+  const rect = await page.$eval("#focus-area", area => {
+    const { x, y, width, height } = area.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+  await page.touchscreen.tap(rect.x + rect.width * (side === "left" ? 0.25 : 0.75), rect.y + rect.height / 2);
+  await checkSingle(page, side);
 }
 
 async function main() {
@@ -126,7 +155,14 @@ async function main() {
     assert.ok(sawWorker, "WASM inference should create a Web Worker");
 
     await checkOverlay(page, false);
+    await page.waitForFunction(() => active.passes > 1);
+    await page.click("#single");
+    await page.waitForFunction(() => objects?.length === 1);
+    await selectSide(page, "left");
     await page.click("#expand");
+    await page.waitForFunction(() => byId("viewer").classList.contains("expanded"));
+    await selectSide(page, "right");
+    await page.click("#multi");
     await checkOverlay(page, true);
     await page.setViewport({ width: 844, height: 390, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await checkOverlay(page, true);
@@ -205,12 +241,17 @@ async function main() {
       video.cancelVideoFrameCallback(callback);
       const covered = [...stage.querySelectorAll("canvas")].some(canvas => canvas.getClientRects().length > 0);
       window.testFinished = true;
+      byId("single").click();
       window.releaseResult();
       return { frames, seconds: video.currentTime - before, covered, rows: document.querySelectorAll("#scores li").length };
     });
     assert.ok(sample.frames >= 3 && sample.seconds > 0.25, JSON.stringify(sample));
     assert.equal(sample.covered, false, "live video must remain visible during inference");
     assert.equal(sample.rows, 7);
+    await page.waitForFunction(() => objects !== null);
+    assert.equal(await page.evaluate(() => objects.length), 1, "Discard multi-object results after switching modes");
+    await page.click("#multi");
+    await checkOverlay(page, false);
 
     await page.click("#teach");
     await page.waitForSelector("#review[open]");
@@ -251,6 +292,17 @@ async function main() {
     await checkOverlay(page, false);
     await page.evaluate(() => video.pause());
     await page.waitForFunction(() => video.paused);
+    const pausedAt = await page.evaluate(() => video.currentTime);
+    await page.click("#single");
+    await selectSide(page, "right");
+    await page.click("#teach");
+    await page.waitForSelector("#review[open]");
+    assert.equal(await page.evaluate(() => byId("sample-object").options.length), 1);
+    await page.click("#close-review");
+    await page.click("#multi");
+    await checkOverlay(page, false);
+    assert.equal(await page.evaluate(() => video.currentTime), pausedAt);
+    console.log("Touch selection, confidence labels, live switching and paused video reclassification passed.");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     assert.ok(await page.evaluate(() => video.paused), "a deliberately paused file must stay paused");
     await page.click("#stop");

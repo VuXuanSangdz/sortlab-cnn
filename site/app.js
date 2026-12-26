@@ -5,6 +5,11 @@ const video = byId("preview");
 const fileInput = byId("file");
 const threshold = byId("threshold");
 const labels = materials.map(material => material.name);
+const focusArea = byId("focus-area");
+const marks = byId("boxes");
+const viewerTools = document.querySelector(".viewer-tools");
+const center = { x: 0.5, y: 0.5 };
+let target = null;
 const historyLimit = 600;
 let frame = document.createElement("canvas");
 let resultFrame = document.createElement("canvas");
@@ -45,12 +50,89 @@ const rows = materials.map(({ name, color }) => {
   return { track, fill, value };
 });
 
+function updateMode() {
+  const single = Boolean(target);
+  byId("single").setAttribute("aria-pressed", String(single));
+  byId("multi").setAttribute("aria-pressed", String(!single));
+  byId("mode-help").textContent = single
+    ? "Chạm vào vật cần nhận dạng. Mặc định chọn vật gần tâm."
+    : "Quét toàn khung hình và gắn nhãn cho từng vật.";
+  byId("score-help").textContent = single
+    ? "Độ tin cậy của 7 nhóm cho vật đang chọn."
+    : "Độ tin cậy cao nhất của từng nhóm trong khung hình.";
+  focusArea.hidden = !single || !active;
+  if (single) {
+    byId("reticle").style.left = target.x * 100 + "%";
+    byId("reticle").style.top = target.y * 100 + "%";
+  }
+}
+
+function changeTarget(point) {
+  target = point;
+  updateMode();
+  if (active?.session) byId("analysis-state").textContent = "Đang phân tích khung hình…";
+  resetFrame();
+}
+
+byId("single").addEventListener("click", () => { if (!target) changeTarget(center); });
+byId("multi").addEventListener("click", () => { if (target) changeTarget(null); });
+focusArea.addEventListener("click", event => {
+  if (!event.detail) return changeTarget(center);
+  const bounds = focusArea.getBoundingClientRect();
+  changeTarget({ x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height });
+});
+focusArea.addEventListener("keydown", event => {
+  const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (!target || (!steps[event.key] && event.key !== "Home")) return;
+  event.preventDefault();
+  if (event.key === "Home") return changeTarget(center);
+  const [dx, dy] = steps[event.key];
+  const move = (value, step) => Math.max(0, Math.min(1, value + 0.05 * step));
+  changeTarget({ x: move(target.x, dx), y: move(target.y, dy) });
+});
+
+// Measure once per pass, then place each label along its own box. Prefer
+// an unobstructed top edge and try the other edges for tightly packed items.
+function positionTags() {
+  if (!objects?.length) return;
+  const width = marks.clientWidth;
+  const height = marks.clientHeight;
+  if (!width || !height) return;
+  const tags = [...marks.querySelectorAll(".object-tag")];
+  const sizes = tags.map(tag => ({ w: tag.offsetWidth, h: tag.offsetHeight }));
+  const placed = [];
+  tags.forEach((tag, index) => {
+    const { left, right, top, bottom } = objects[index];
+    const { w, h } = sizes[index];
+    const xs = [left * width, right * width - w];
+    const ys = [top * height - h, top * height, bottom * height - h, bottom * height];
+    let best;
+    for (const y of ys) {
+      for (const x of xs) {
+        const l = Math.max(0, Math.min(width - w, x));
+        const t = Math.max(0, Math.min(height - h, y));
+        let overlap = 0;
+        for (const rect of placed) {
+          overlap += Math.max(0, Math.min(l + w, rect.r) - Math.max(l, rect.l)) *
+            Math.max(0, Math.min(t + h, rect.b) - Math.max(t, rect.t));
+        }
+        if (!best || overlap < best.overlap) best = { l, t, r: l + w, b: t + h, overlap };
+        if (!overlap) break;
+      }
+      if (!best.overlap) break;
+    }
+    placed.push(best);
+    tag.style.left = best.l + "px";
+    tag.style.top = best.t + "px";
+  });
+}
+new ResizeObserver(positionTags).observe(marks);
+
 function renderScores() {
   const cutoff = Number(threshold.value) / 100;
   byId("cutoff").textContent = percent(cutoff);
   const peaks = materials.map(() => 0);
   byId("teach").disabled = !canLearn || !objects?.length;
-  const marks = byId("boxes");
   let markIndex = 0;
   let accepted = 0;
   for (const object of objects ?? []) {
@@ -74,22 +156,30 @@ function renderScores() {
     box.style.width = (right - left) * 100 + "%";
     box.style.height = (bottom - top) * 100 + "%";
     tag.style.setProperty("--material", material.color);
-    tag.style.left = left < 0.5 ? box.style.left : "auto";
-    tag.style.right = left < 0.5 ? "auto" : (1 - right) * 100 + "%";
-    tag.style.top = "min(" + box.style.top + ", calc(100% - 1.5rem))";
-    tag.textContent = material.name + " " + percent(score) + (certain ? "" : " ?");
+    const title = material.name + " " + percent(score) + (certain ? "" : " ?");
+    if (tag.textContent !== title) tag.textContent = title;
   }
   while (marks.children.length > markIndex) marks.lastElementChild.remove();
+  positionTags();
+  const selected = target && objects?.[0];
   rows.forEach(({ track, fill, value }, index) => {
-    const amount = percent(peaks[index]);
+    const amount = percent(selected ? selected.values[index] : peaks[index]);
     fill.style.width = amount;
     value.textContent = objects ? amount : "—";
-    track.setAttribute("aria-valuenow", String(Math.round(peaks[index] * 100)));
+    track.setAttribute("aria-valuenow", amount.slice(0, -1));
   });
-  byId("label").textContent = objects ? objects.length + " vật được phát hiện" : "Chờ khung hình";
-  byId("confidence").textContent = objects?.length
-    ? accepted + " vật đạt ngưỡng · " + (objects.length - accepted) + " vật chưa chắc chắn"
-    : objects ? "Chưa tìm thấy vùng chứa rác." : "—";
+  const label = byId("label");
+  const confidence = byId("confidence");
+  if (!objects?.length) {
+    label.textContent = objects ? "Chưa thấy vật" : "Chờ khung hình";
+    confidence.textContent = objects ? "Đưa vật vào gần camera hoặc chọn khung hình khác." : "";
+  } else if (selected) {
+    label.textContent = labels[selected.index] + " · " + percent(selected.score);
+    confidence.textContent = accepted ? "Đạt ngưỡng nhận dạng" : "Chưa chắc chắn · Dưới ngưỡng";
+  } else {
+    label.textContent = objects.length + " vật được phát hiện";
+    confidence.textContent = accepted + " vật đạt ngưỡng · " + (objects.length - accepted) + " vật chưa chắc chắn";
+  }
 }
 
 function recordSample(source, frameTime) {
@@ -103,6 +193,7 @@ function recordSample(source, frameTime) {
       score: object.score, values: object.values, name: materials[object.index].name,
       accepted: object.score >= Number(threshold.value) / 100,
       timestamp, mode: source.file ? "Video" : "Camera",
+      recognition: target ? "Một vật" : "Nhiều vật",
       videoSecond: source.file ? frameTime : null, cutoff: Number(threshold.value)
     });
   }
@@ -115,7 +206,7 @@ function recordSample(source, frameTime) {
     const cells = [
       timeFormat.format(entry.timestamp),
       entry.videoSecond === null ? entry.mode : entry.mode + " · " + entry.videoSecond.toFixed(1) + " s",
-      entry.name, percent(entry.score), entry.accepted ? "Chấp nhận" : "Chưa chắc chắn"
+      entry.recognition, entry.name, percent(entry.score), entry.accepted ? "Chấp nhận" : "Chưa chắc chắn"
     ];
     for (const value of cells) {
       const cell = document.createElement("td");
@@ -130,6 +221,7 @@ function recordSample(source, frameTime) {
 function exportCsv() {
   const csvRow = fields => fields.map(value => '"' + String(value ?? "").replaceAll('"', '""') + '"').join(",");
   const headings = ["Thời điểm (UTC)", "Nguồn", "Giây trong video", "Nhóm dự đoán", "Điểm", "Ngưỡng (%)", "Chấp nhận", "Trái (0–1)", "Trên (0–1)", "Phải (0–1)", "Dưới (0–1)", ...labels];
+  headings.push("Chế độ nhận dạng");
   const records = history.map(entry => csvRow([
     entry.timestamp.toISOString(),
     entry.mode,
@@ -139,7 +231,8 @@ function exportCsv() {
     entry.cutoff,
     entry.accepted ? "Có" : "Không",
     ...[entry.left, entry.top, entry.right, entry.bottom].map(value => value.toFixed(5)),
-    ...entry.values.map(value => value.toFixed(6))
+    ...entry.values.map(value => value.toFixed(6)),
+    entry.recognition
   ]));
   const blob = new Blob(["\uFEFF", [csvRow(headings), ...records].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -153,6 +246,8 @@ function exportCsv() {
 function stop(message = "Đã dừng nguồn hình ảnh.", leavingPage = false) {
   const previous = active;
   active = null;
+  viewerTools.hidden = true;
+  focusArea.hidden = true;
   closeViewer(leavingPage);
   clearInterval(previous?.cameraTimer);
   cancelFrameProbe(previous);
@@ -375,6 +470,9 @@ async function start(file) {
   stop();
   const source = { file, lastFrame: -1, lastLog: -Infinity, revision: 0, passes: 0, failures: 0 };
   active = source;
+  if (target) target = center;
+  updateMode();
+  viewerTools.hidden = false;
   video.playsInline = true;
   video.muted = true;
   byId("mode").textContent = file ? "Video" : "Camera";
@@ -462,15 +560,18 @@ async function classify() {
       frame.height = height;
     }
     frame.getContext("2d").drawImage(video, 0, 0, width, height);
-    const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent);
+    const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target);
     if (!isCurrent()) return;
     objects = result.map(object => applyExamples(object));
     [frame, resultFrame] = [resultFrame, frame];
     renderScores();
     source.failures = 0;
     source.passes++;
-    byId("analysis-state").textContent = "Đã phân tích " + source.passes + " khung · " +
-      (objects.length ? objects.length + " vật trong khung này." : "Chưa thấy vật trong khung này.");
+    let summary = "Chưa thấy vật trong khung này.";
+    if (objects.length) {
+      summary = target ? "Đã chọn 1 vật." : objects.length + " vật trong khung này.";
+    }
+    byId("analysis-state").textContent = "Đã phân tích " + source.passes + " khung · " + summary;
     recordSample(source, frameTime);
   } catch (error) {
     if (isCurrent()) {
@@ -567,4 +668,5 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("pagehide", () => stop(undefined, true));
+updateMode();
 renderScores();

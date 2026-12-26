@@ -1,6 +1,11 @@
 # SortLab
 
-Ứng dụng phát hiện nhiều vật trong toàn bộ khung hình webcam hoặc video. MIRA YOLO11n EXP-019 tìm vị trí rác. MobileNetV2 phân loại từng vùng vào bảy nhóm. Mỗi nhóm có một màu dùng chung cho khung, nhãn và thanh điểm. Khung nét đứt biểu thị dự đoán dưới ngưỡng. Thanh điểm lấy giá trị cao nhất trong các vật có cùng nhãn. Camera và video phát trực tiếp bằng trình phát của trình duyệt. Hai mô hình cập nhật viền ở nhịp riêng, thích ứng với thời gian xử lý của thiết bị. Nhật ký lưu từng vật cùng tọa độ chuẩn hóa, tối đa một khung hình mỗi giây và 600 dòng gần nhất.
+SortLab nhận dạng rác từ camera hoặc video. Có thể chuyển chế độ trong khi quét, ở toàn màn hình hoặc khi đang tạm dừng video.
+
+- **Một vật** ưu tiên vật tại tâm ảnh. Chạm vào vật hoặc di chuyển điểm ngắm bằng phím mũi tên. Phím Home đưa điểm ngắm về tâm. Trong các khung chứa điểm ngắm, ứng dụng chọn khung có tâm gần nhất. Nếu điểm ngắm nằm ngoài mọi khung, ứng dụng chọn vật gần điểm đó nhất. MobileNetV2 chỉ phân loại vùng được chọn. Bảy thanh hiển thị điểm của từng nhóm cho vật này.
+- **Nhiều vật** là chế độ mặc định. Mỗi vật phát hiện được có khung và nhãn cùng màu với thanh điểm tương ứng. Nhãn ghi tên nhóm rác và độ tin cậy. Nếu nhiều vật cùng nhóm, thanh điểm lấy giá trị cao nhất của nhóm đó.
+
+MIRA YOLO11n EXP-019 tìm vị trí rác trước khi MobileNetV2 phân loại. Camera và video phát trực tiếp bằng trình phát của trình duyệt. Hai mô hình cập nhật viền ở nhịp riêng, thích ứng với thời gian xử lý của thiết bị. Nhật ký lưu chế độ, nhãn, điểm và tọa độ chuẩn hóa của từng vật, tối đa một khung hình mỗi giây và 600 dòng gần nhất.
 
 ## Chạy thử
 

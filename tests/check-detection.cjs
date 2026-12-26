@@ -19,7 +19,7 @@ async function main() {
   const classifier = await graph("material-features-v1.onnx");
   try {
     const vision = vm.runInNewContext(fs.readFileSync("site/vision.js", "utf8") +
-      "\n;({detectObjects, materials})",
+      "\n;({detectObjects, materials, selectBoxes})",
       { ort, Float32Array });
     assert.equal(new Set(vision.materials.map(material => material.color)).size, 7);
     const scene = createCanvas(1024, 384);
@@ -43,6 +43,29 @@ async function main() {
       assert.ok(obj.left >= 0 && obj.right <= 1 && obj.top >= 0 && obj.bottom <= 1);
     }
     console.log("Multiple objects, seven scores and frame coordinates verified.");
+    const center = { x: 0.5, y: 0.5 };
+    assert.equal(vision.selectBoxes([], center, scene).length, 0);
+    const side = { left: 0, right: 0.2, top: 0, bottom: 0.2 };
+    const middle = { left: 0.3, right: 0.7, top: 0.4, bottom: 0.6 };
+    assert.equal(vision.selectBoxes([side, middle], center, scene)[0], middle);
+    assert.equal(vision.selectBoxes([side, middle], { x: 0.22, y: 0.1 }, scene)[0], side);
+    let calls = 0;
+    const counted = {
+      inputNames: classifier.inputNames, outputNames: classifier.outputNames,
+      run(input) {
+        calls++;
+        return classifier.run(input);
+      }
+    };
+    for (const x of [0.25, 0.75]) {
+      const selected = await vision.detectObjects({ detector, classifier: counted }, scene,
+        createCanvas(1, 1).getContext("2d"), createCanvas(224, 224).getContext("2d"), () => true,
+        { x, y: 0.5 });
+      assert.equal(selected.length, 1);
+      assert.ok(Math.abs((selected[0].left + selected[0].right) / 2 - x) < 0.15);
+    }
+    assert.equal(calls, 2, "Only the chosen region should be classified on each single-object pass");
+    console.log("Single-object selection and one CNN classification per frame verified.");
   } finally {
     await classifier.release();
     await detector.release();
