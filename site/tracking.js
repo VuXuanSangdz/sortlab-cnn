@@ -17,7 +17,15 @@ function motionImage(context, source) {
   for (let i = 0, j = 0; i < pixels.length; i++, j += 4) {
     pixels[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) >> 2;
   }
-  return { pixels, width, height };
+  // Suppress aliasing from downsampling the live preview before matching.
+  const smooth = pixels.slice();
+  for (let y = 1; y < height - 1; y++) {
+    for (let i = y * width + 1, end = (y+1)*width - 1; i < end; i++) {
+      smooth[i] = (4*pixels[i]+2*(pixels[i-1]+pixels[i+1]+pixels[i-width]+pixels[i+width])+
+        pixels[i-width-1]+pixels[i-width+1]+pixels[i+width-1]+pixels[i+width+1]) >> 4;
+    }
+  }
+  return { pixels: smooth, width, height };
 }
 
 // Pick a high-contrast point in each cell, avoiding the background just
@@ -29,7 +37,8 @@ function makeTemplate(image, box, neighbors = []) {
   const x1 = Math.min(width - 1, Math.round(box.right * width));
   const y1 = Math.min(height - 1, Math.round(box.bottom * height));
   const offsets = [];
-  const shared = neighbors.filter(other => other !== box && intersectionArea(other, box) > 0)
+  const shared = neighbors.filter(other => other !== box && other.left < box.right && other.right > box.left &&
+    other.top < box.bottom && other.bottom > box.top)
     .map(other => ({
       left: other.left * width, top: other.top * height,
       right: other.right * width, bottom: other.bottom * height
@@ -137,7 +146,7 @@ function matchMotion(track, image) {
     track.misses = 0;
     return;
   }
-  search(cx, cy, 1, 1);
+  search(cx, cy, 3, 1);
   if (best > 4) {
     search(cx, cy, 8, 2);
     search(dx, dy, 1, 1);
@@ -185,240 +194,63 @@ function matchMotion(track, image) {
   moveBox(track);
 }
 
-// Compare at capture time, before the live preview has moved further ahead.
-function associationScore(sample, old) {
-  const overlap = intersectionOverUnion(old, sample);
-  if (!Number.isFinite(overlap) || overlap < 0.16) return 0;
-  const similarity = Math.max(featureSimilarity(old.feature, sample.feature),
-    old.anchor ? featureSimilarity(old.anchor, sample.feature) : 0);
-  if (!Number.isFinite(similarity)) return 0;
-  if (old.lost && (similarity < 0.8 || overlap < 0.26)) return 0;
-  const related = old.index === sample.index || old.group === sample.group;
-  const enoughMotion = old.reliable && overlap >= 0.52;
-  if (similarity < 0.54 && !(enoughMotion && (related || similarity > 0.32))) return 0;
-  if (overlap < 0.32 && similarity < 0.74) return 0;
-  const sameLabel = old.index === sample.index ? 0.1 : 0;
-  return (overlap * 0.36 + similarity * 0.54 + sameLabel) * (old.lost ? 0.72 : 1);
-}
-
-// Maximum-weight one-to-one assignment (Hungarian algorithm). Padding with
-// zero scores lets either side stay unmatched. A locally best match must not
-// steal the only viable partner of a neighboring object.
-function associateObjects(samples, previous) {
-  const matches = new Map();
-  if (!samples.length || !previous.length) return matches;
-  const n = Math.max(samples.length, previous.length);
-  const scores = samples.map(sample => previous.map(old => associationScore(sample, old)));
-  const rowCost = new Float64Array(n + 1);
-  const colCost = new Float64Array(n + 1);
-  const assigned = new Int32Array(n + 1);
-  const parent = new Int32Array(n + 1);
-  for (let row = 1; row <= n; row++) {
-    assigned[0] = row;
-    const remaining = new Float64Array(n + 1).fill(Infinity);
-    const visited = new Uint8Array(n + 1);
-    let col = 0;
-    do {
-      visited[col] = 1;
-      const current = assigned[col];
-      let delta = Infinity;
-      let next = 0;
-      for (let j = 1; j <= n; j++) {
-        if (visited[j]) continue;
-        const weight = scores[current - 1]?.[j - 1] ?? 0;
-        const cost = 1 - weight - rowCost[current] - colCost[j];
-        if (cost < remaining[j]) {
-          remaining[j] = cost;
-          parent[j] = col;
-        }
-        if (remaining[j] < delta) {
-          delta = remaining[j];
-          next = j;
-        }
-      }
-      for (let j = 0; j <= n; j++) {
-        if (visited[j]) {
-          rowCost[assigned[j]] += delta;
-          colCost[j] -= delta;
-        } else remaining[j] -= delta;
-      }
-      col = next;
-    } while (assigned[col]);
-    while (col) {
-      assigned[col] = assigned[parent[col]];
-      col = parent[col];
-    }
-  }
-  for (let col = 1; col <= previous.length; col++) {
-    const row = assigned[col] - 1;
-    if (scores[row]?.[col - 1] > 0) matches.set(samples[row], previous[col - 1]);
-  }
-  return matches;
-}
-
-function stabilize(sample, old, crowded = false) {
-  const overlap = intersectionOverUnion(old, sample);
-  const clipped = crowded && old.reliable && sample.area < old.area * 0.87;
-  // A reidentified object can have moved while hidden. Its old appearance
-  // and label are useful, but the new detection must determine its bounds.
-  const amount = old.lost ? 0 : clipped ? 0.9 : overlap > 0.8 ? 0.55 : 0.2;
-  const box = { ...sample };
-  for (const edge of ["left", "right", "top", "bottom"]) {
-    box[edge] += (old[edge] - box[edge]) * amount;
-  }
-  box.area = (box.right - box.left) * (box.bottom - box.top);
-  // A single inconsistent crop at contact cannot transfer the other label.
-  // A consistent run of clear observations can still correct a bad prediction.
-  const changing = sample.index !== old.index;
-  box.challenger = changing ? sample.index : null;
-  box.streak = changing && !sample.recoveries ? (old.challenger === sample.index ? old.streak + 1 : 1) : 0;
-  const protect = changing && (sample.recoveries > 0 || box.streak < (crowded ? 4 : 2));
-  const memory = protect ? 0.9 : sample.score > 0.85 ? 0.22 : 0.58;
-  box.values = sample.values.map((value, i) => value + (old.values[i] - value) * memory);
-  box.index = protect ? old.index : box.values.indexOf(Math.max(...box.values));
-  box.score = box.values[box.index];
-  box.anchor = crowded || protect ? old.anchor ?? old.feature : sample.feature;
-  return box;
-}
-
-function touching(box, others) {
-  return others.some(other => {
-    if (other === box) return false;
-    const xGap = Math.max(other.left - box.right, box.left - other.right);
-    const yGap = Math.max(other.top - box.bottom, box.top - other.bottom);
-    return xGap < 0.035 && yGap < 0.035;
-  });
-}
-
-function spansNeighbors(sample, previous) {
-  const covered = previous.filter(old => intersectionArea(old, sample) > 0.55 * old.area);
-  return covered.length >= 2 && covered.some(old => old.reliable) &&
-    covered.every(old => sample.area > old.area * 1.24);
-}
-
+// Only move display coordinates between CNN passes. Nothing from this
+// tracker is fed into either CNN, and no past labels compete with new ones.
 class MotionTracker {
   constructor() {
     this.context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     this.tracks = [];
     this.pending = [];
-    this.tentative = [];
-    this.nextId = 1;
-    this.recent = [];
-    this.holdMs = 1100;
   }
-
   capture(frame) {
     this.reference = motionImage(this.context, frame);
-    for (const track of this.tracks) matchMotion(track, this.reference);
-    const now = performance.now();
-    // A box can expire between two CNN passes. Make its descriptor available
-    // immediately so a fresh detection in this very frame can reclaim its ID.
-    const visible = this.tracks.filter(track => this.isVisible(track, now));
-    if (visible.length < this.tracks.length) this.rememberLost(visible, now);
-    this.tracks = visible;
-    const neighbors = visible.map(track => track.box);
-    this.previous = visible.map(track => {
-      const partial = touching(track.box, neighbors) && track.observations >= 2;
-      const reliable = !track.misses && track.error <= (partial ? 24 : 21) && track.template.offsets.length >= 8;
-      return { ...track.box, reliable, track };
-    });
+    for (const t of this.tracks) matchMotion(t, this.reference);
+    // Keep only display geometry. A delayed pass can reuse the displacement
+    // already measured from its capture frame to the latest preview.
+    this.positions = this.tracks.filter(t => !t.misses).map(t => ({
+      track: t, left: t.box.left, top: t.box.top, right: t.box.right, bottom: t.box.bottom
+    }));
     this.pending = [];
-    const previous = this.previous.concat(this.tentative);
-    this.tentative = [];
-    return { previous, tentative: this.tentative };
   }
-
   advance(video) {
     const image = motionImage(this.context, video);
     if (this.reference) {
       // Retain a bounded path for objects appearing for the first
       // time while inference is busy. Never enqueue another inference.
       this.pending.push(image);
-      if (this.pending.length > 12) this.pending = this.pending.filter((_, i) => i % 2 === 0);
+      if (this.pending.length > 24) this.pending = this.pending.filter((_, i) => i % 2 === 0);
     }
     for (const track of this.tracks) matchMotion(track, image);
   }
 
   commit(samples) {
-    const now = performance.now();
-    // Allow two slow analysis passes with scheduling headroom. Motion still
-    // has to be verified every pass. Do not extend through a stalled camera.
-    if (this.lastCommit !== undefined) {
-      const elapsed = now - this.lastCommit;
-      this.holdMs = Math.min(2000, Math.max(1100, elapsed * 2.5, this.holdMs * 0.9));
-    }
-    this.lastCommit = now;
-    this.recent = this.recent.filter(old => now - old.lastSeen < 2400);
-    const observed = samples.filter(sample => {
-      if (spansNeighbors(sample, this.previous)) return false;
-      // The visible corner of a still-tracked object can trigger a high-score
-      // crop of a different class. Prefer the verified full region in that case.
-      return !this.previous.some(old => old.reliable && old.track.observations >= 2 &&
-        sample.area < 0.26 * old.area && intersectionArea(old, sample) > 0.9 * sample.area &&
-        !this.previous.some(other => other !== old && intersectionOverUnion(sample, other) > 0.5));
-    });
-    const matches = associateObjects(observed, this.previous.concat(this.recent));
-    const assigned = new Set(matches.values());
-    const image = this.reference;
-    const tracks = observed.map(sample => {
-      const old = matches.get(sample);
-      const crowded = touching(sample, observed) || (old && touching(old, this.previous));
-      const origin = old ? stabilize(sample, old, crowded) : sample;
-      const box = { ...origin, capture: sample, id: old?.id ?? this.nextId++ };
+    this.tracks = samples.map(sample => {
       const track = {
-        origin, box, template: makeTemplate(image, sample, observed), dx: 0, dy: 0, zoom: 0, misses: 0,
-        observations: (old?.track?.observations ?? 0) + 1, lastSeen: now, gaps: 0
+        box: { ...sample, capture: sample }, origin: sample,
+        template: makeTemplate(this.reference, sample, samples), dx: 0, dy: 0, zoom: 0, misses: 0
       };
-      if (old?.track && !old.track.misses && this.pending.length) {
-        // Carry the displacement accumulated during inference into the new box.
-        const current = old.track.box;
-        track.dx = (current.left + current.right - old.left - old.right) * image.width / 2;
-        track.dy = (current.top + current.bottom - old.top - old.bottom) * image.height / 2;
-        const ratio = Math.sqrt(current.area / old.area);
-        track.zoom = Math.max(-6, Math.min(6, Math.round((ratio - 1) / scaleStep)));
+      const width = sample.right-sample.left, height = sample.bottom-sample.top;
+      const same = this.positions.filter(p => !p.track.misses &&
+        Math.max(Math.abs(sample.left-p.left),Math.abs(sample.right-p.right)) < width*0.15 &&
+        Math.max(Math.abs(sample.top-p.top),Math.abs(sample.bottom-p.bottom)) < height*0.15);
+      if (same.length === 1 && this.pending.length) {
+        const p = same[0], now = p.track.box;
+        track.dx = (now.left+now.right-p.left-p.right)*this.reference.width/2;
+        track.dy = (now.top+now.bottom-p.top-p.bottom)*this.reference.height/2;
+        const ratio = Math.sqrt(now.area / ((p.right-p.left)*(p.bottom-p.top)));
+        track.zoom = Math.max(-6,Math.min(6,Math.round((ratio-1)/scaleStep)));
         moveBox(track);
-        matchMotion(track, this.pending[this.pending.length - 1]);
+        matchMotion(track,this.pending.at(-1));
       } else {
         for (const step of this.pending) matchMotion(track, step);
       }
       return track;
     });
-    // Keep a verified trajectory briefly through a missed detection, only
-    // while its independent image points still move with the object.
-    for (const old of this.previous) {
-      const track = old.track;
-      if (assigned.has(old) || !old.reliable || track.observations < 2 ||
-          track.misses || track.gaps >= 3 || now - track.lastSeen > this.holdMs) continue;
-      if (observed.some(sample => !matches.has(sample) && duplicateProposal(sample, old))) continue;
-      track.gaps++;
-      track.box = { ...track.box, held: true };
-      tracks.push(track);
-    }
-    this.rememberLost(tracks, now);
-    this.tracks = tracks.sort((a, b) => a.box.id - b.box.id);
-    this.previous = [];
     this.pending = [];
     this.reference = null;
     return this.visible();
   }
-
-  // Never render these entries without a fresh detection.
-  rememberLost(active, now) {
-    const activeIds = new Set(active.map(track => track.box.id));
-    this.recent = this.recent.filter(old => !activeIds.has(old.id));
-    for (const track of this.tracks) {
-      if (activeIds.has(track.box.id) || track.observations < 2 || now - track.lastSeen >= 2400) continue;
-      this.recent.unshift({ ...track.box, lost: true, lastSeen: track.lastSeen });
-    }
-    this.recent.length = Math.min(this.recent.length, 12);
-  }
-
-  isVisible(track, now) {
-    return track.misses < 3 && (!track.box.held || now - track.lastSeen <= this.holdMs);
-  }
-
   visible() {
-    const now = performance.now();
-    return this.tracks.filter(track => this.isVisible(track, now)).map(track => track.box);
+    return this.tracks.filter(t => t.misses < 3 && t.box.area > 0).map(t => t.box);
   }
 }

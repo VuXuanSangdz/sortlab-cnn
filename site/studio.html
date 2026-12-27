@@ -12,7 +12,6 @@
   <script defer src="vision.js"></script>
   <script defer src="head.js"></script>
   <script defer src="cloud.js"></script>
-  <script defer src="detector.js"></script>
   <script defer src="studio.js"></script>
   <script defer src="colab.js"></script>
 </head>
@@ -101,13 +100,13 @@
     </section>
     <section id="training" hidden>
       <div class="panel gpu">
-        <div class="panel-heading"><h2>Khoanh vùng bằng YOLO</h2><span id="yolo-active" class="pill"></span></div>
-        <p>Huấn luyện YOLO11n trên GPU của Google Colab. Bạn có thể thử với 2 nhóm rác. Mỗi nhóm cần ít nhất 2 tệp độc lập. Khi phát hành cho mọi thiết bị, cả 7 nhóm phải có trong tập học và kiểm tra.</p>
+        <div class="panel-heading"><h2>Huấn luyện CNN trên Colab</h2><span class="pill">MobileNetV2</span></div>
+        <p>Học lớp phân loại cuối từ đặc trưng CNN của các vùng đã duyệt. CNN tách vùng U²-NetP được giữ cố định.</p>
         <div id="coverage"></div>
         <p id="colab-ready"></p>
         <div class="colab-steps">
           <div><b>1. Kết nối dữ liệu</b>
-            <small>Chỉ ảnh đã duyệt và nhãn được tải sang Google khi bạn nhập mã trong notebook. Mã mới thay thế mã trước.</small>
+            <small>Colab chỉ nhận đặc trưng, điểm CNN và nhãn của tập học. Ảnh và tập kiểm tra ở lại Studio. Mã mới thay thế mã trước.</small>
             <div class="actions"><button id="issue-code" class="primary">Tạo mã Colab</button><button id="revoke-code">Thu hồi mã</button></div>
             <div id="code-area" hidden>
               <label for="colab-code">Mã phiên riêng tư</label>
@@ -119,28 +118,23 @@
           </div>
           <div><b>2. Huấn luyện trên Colab</b>
             <small>Chọn GPU miễn phí nếu có, bấm <strong>Chạy tất cả</strong> và dán mã phiên khi được hỏi. Không nhập khóa quản trị. Google quyết định hạn mức GPU.</small>
-            <a class="colab-link" href="https://colab.research.google.com/github/VuXuanSangdz/sortlab-cnn/blob/main/notebooks/SortLab_YOLO.ipynb" target="_blank" rel="noopener noreferrer">Mở Google Colab ↗</a>
+            <a class="colab-link" href="https://colab.research.google.com/github/VuXuanSangdz/sortlab-cnn/blob/main/notebooks/SortLab_CNN.ipynb" target="_blank" rel="noopener noreferrer">Mở Google Colab ↗</a>
           </div>
           <div><b>3. So sánh và phát hành</b>
             <small>Khi Colab báo đã gửi mô hình, tải kết quả và so sánh với bản đang dùng. Chỉ phát hành sau khi kiểm tra. Không đổi dữ liệu trong lúc học.</small>
-            <div class="actions"><button id="refresh-yolo">Tải kết quả</button><button id="reset-yolo">Về YOLO gốc</button></div>
+            <div class="actions"><button id="refresh-head">Tải kết quả</button></div>
           </div>
         </div>
-        <details>
-          <summary>Điều kiện phát hành YOLO</summary>
-          <p>Studio so sánh hai phiên bản trên cùng tối đa 35 ảnh kiểm tra. Từng nhóm phải có dữ liệu học và kiểm tra. Số vật đúng của mỗi nhóm, F1 vị trí, F1 đúng khung và nhãn, cùng IoU trung bình không được giảm. F1 đúng khung và nhãn hoặc IoU phải tăng.</p>
-        </details>
-        <div id="detector-list"></div>
       </div>
       <div class="panel">
-        <h2>Huấn luyện lại bộ phân loại</h2>
+        <h2>Huấn luyện CNN tại Studio</h2>
         <p>Dùng ít nhất 2 loại rác và 2 tệp độc lập cho mỗi loại. Mọi khung của một video luôn thuộc cùng một tập. Nên có nhiều cảnh kiểm tra trước khi phát hành.</p>
-        <p>Chức năng này chỉ học lại lớp phân loại từ đặc trưng MobileNetV2, độc lập với phiên huấn luyện YOLO.</p>
+        <p>Bạn cũng có thể học cùng lớp phân loại ngay trên máy chủ, không cần chuyển dữ liệu sang Colab.</p>
         <div class="actions"><button class="primary" id="train">Huấn luyện phiên bản mới</button><button id="reset">Trở về mô hình gốc</button></div>
       </div>
       <div class="panel">
         <h2>Phiên bản mô hình</h2>
-        <p>Đánh giá trên các vùng khoanh trong tập kiểm tra. Chỉ cho phát hành khi tỷ lệ đúng tăng, sai số log giảm và mỗi nhóm được kiểm tra có ít nhất một mẫu đúng, không kém phiên bản trước. Kết quả này chưa đánh giá khả năng tìm vật của YOLO.</p>
+        <p>Đánh giá trên các vùng khoanh trong tập kiểm tra. Chỉ cho phát hành khi tỷ lệ đúng tăng, sai số log giảm và mỗi nhóm được kiểm tra có ít nhất một mẫu đúng, không kém phiên bản trước. Các chỉ số này chỉ đánh giá phân loại trên vùng đã khoanh.</p>
         <div id="versions"></div>
       </div>
     </section>

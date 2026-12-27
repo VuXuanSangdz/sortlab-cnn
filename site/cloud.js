@@ -1,6 +1,7 @@
 "use strict";
 const sortlabAPI = "https://sortlab-training-9rbo.onrender.com/v1";
 const SortCloud = (() => {
+  const fixed = new URLSearchParams(location.search).get("base") === "1";
   const cache = "sortlab:" + SortHead.schema;
   let current = null, loading = false;
   function set(model) {
@@ -12,16 +13,17 @@ const SortCloud = (() => {
   }
   function render(offline=false) {
     const el=document.getElementById("shared-model");
+    if (el && fixed) {el.textContent="Bản gốc cố định"; return;}
     if (el) el.textContent=(current?.version ? "Mô hình chung v"+current.version : "Mô hình gốc") +
       (offline ? " · Chưa đồng bộ" : "");
   }
   try {
-    const model=localStorage.getItem(cache);
+    const model=!fixed && localStorage.getItem(cache);
     if (model) set(JSON.parse(model));
   } catch {}
   render();
   async function sync(onChange) {
-    if (loading || location.protocol !== "https:") return;
+    if (fixed || loading || location.protocol !== "https:") return;
     loading=true;
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),90000);

@@ -69,11 +69,14 @@ function fit({ rows, current }) {
     for (let i=0;i<weights.length;i++) weights[i] -= rate * (grad[i] + 0.005 * weights[i]);
   }
   const model = Array.from(weights,v=>Number(v.toFixed(6)));
+  return assess(split,current,model,epochs,"Studio");
+}
+function assess({train,val,splits},current,model,epochs,source) {
   const before = evaluate(val,current), after = evaluate(val,model);
   const safe = after.accuracy > before.accuracy && after.loss < before.loss - 1e-5 &&
     after.correct.every((v,i)=>!after.total[i] || (v>0 && v>=before.correct[i]));
   return {weights:model,splits,metrics:{train:train.length,val:val.length,sources:Object.keys(splits).length,
-    epochs,before,after,safe}};
+    epochs,source,before,after,safe}};
 }
 if (parentPort) parentPort.postMessage(fit(workerData));
-module.exports = {fit, partition};
+module.exports = {fit, partition, assess};

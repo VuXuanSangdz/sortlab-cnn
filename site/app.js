@@ -13,7 +13,6 @@ let target = null;
 const historyLimit = 600;
 let frame = document.createElement("canvas");
 let resultFrame = document.createElement("canvas");
-let canLearn = false;
 const detectorContext = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
 const materialCanvas = document.createElement("canvas");
 materialCanvas.width = materialCanvas.height = 224;
@@ -147,17 +146,15 @@ function renderScores() {
   const cutoff = Number(threshold.value) / 100;
   byId("cutoff").textContent = percent(cutoff);
   const peaks = materials.map(() => 0);
-  byId("teach").disabled = !canLearn || !objects?.some(item => !item.held);
+  byId("teach").disabled = !objects?.length;
   let markIndex = 0;
   let accepted = 0;
-  let held = 0;
   for (const object of objects ?? []) {
     const { index, score } = object;
     const material = materials[index];
-    const certain = !object.held && score >= cutoff;
-    if (object.held) held++;
+    const certain = score >= cutoff;
     if (certain) accepted++;
-    if (!object.held) peaks[index] = Math.max(peaks[index], score);
+    peaks[index] = Math.max(peaks[index], score);
     let box = marks.children[markIndex++];
     let tag = marks.children[markIndex++];
     if (!box) {
@@ -169,7 +166,7 @@ function renderScores() {
     box.className = certain ? "object-box" : "object-box uncertain";
     box.style.setProperty("--material", material.color);
     tag.style.setProperty("--material", material.color);
-    const title = material.name + " " + percent(score) + (object.held ? " · Đang bám" : certain ? "" : " ?");
+    const title = material.name + " " + percent(score) + (certain ? "" : " ?");
     if (tag.textContent !== title) tag.textContent = title;
   }
   while (marks.children.length > markIndex) marks.lastElementChild.remove();
@@ -191,15 +188,15 @@ function renderScores() {
     confidence.textContent = accepted ? "Đạt ngưỡng nhận dạng" : "Chưa chắc chắn · Dưới ngưỡng";
   } else {
     label.textContent = objects.length + " vật được phát hiện";
-    confidence.textContent = accepted + " vật đạt ngưỡng · " + (objects.length - accepted - held) +
-      " vật chưa chắc chắn" + (held ? " · " + held + " vật đang được theo dõi" : "");
+    confidence.textContent = accepted + " vật đạt ngưỡng · " + (objects.length - accepted) +
+      " vật chưa chắc chắn";
   }
 }
 
 function recordSample(source, frameTime) {
   const now = performance.now();
   if (now - source.lastLog < 1000) return;
-  const measured = objects.filter(object => !object.held);
+  const measured = objects;
   if (!measured.length) return;
   source.lastLog = now;
   const timestamp = new Date();
@@ -207,6 +204,7 @@ function recordSample(source, frameTime) {
     const bounds = object.capture ?? object;
     history.push({
       left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom,
+      model: "U2NetP + MobileNetV2 v" + object.version,
       score: object.score, values: object.values, name: materials[object.index].name,
       accepted: object.score >= Number(threshold.value) / 100,
       timestamp, mode: source.file ? "Video" : "Camera",
@@ -238,7 +236,7 @@ function recordSample(source, frameTime) {
 function exportCsv() {
   const csvRow = fields => fields.map(value => '"' + String(value ?? "").replaceAll('"', '""') + '"').join(",");
   const headings = ["Thời điểm (UTC)", "Nguồn", "Giây trong video", "Nhóm dự đoán", "Điểm", "Ngưỡng (%)", "Chấp nhận", "Trái (0–1)", "Trên (0–1)", "Phải (0–1)", "Dưới (0–1)", ...labels];
-  headings.push("Chế độ nhận dạng");
+  headings.push("Chế độ nhận dạng", "CNN");
   const records = history.map(entry => csvRow([
     entry.timestamp.toISOString(),
     entry.mode,
@@ -249,7 +247,7 @@ function exportCsv() {
     entry.accepted ? "Có" : "Không",
     ...[entry.left, entry.top, entry.right, entry.bottom].map(value => value.toFixed(5)),
     ...entry.values.map(value => value.toFixed(6)),
-    entry.recognition
+    entry.recognition, entry.model
   ]));
   const blob = new Blob(["\uFEFF", [csvRow(headings), ...records].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -313,19 +311,9 @@ function loadModel() {
         }
         return ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
       }
-      let detectorInfo=DetectorHub.desired;
-      let detector;
+      const detector = await load("foreground-160.onnx");
       try {
-        detector=detectorInfo.version ? await DetectorHub.open(detectorInfo) : await load("detector.onnx");
-        detectorStatus(detectorInfo);
-      } catch (error) {
-        if (!detectorInfo.version) throw error;
-        detectorInfo=DetectorHub.base;
-        detector=await load("detector.onnx");
-        detectorStatus(detectorInfo," · Chưa tải được bản mới");
-      }
-      try {
-        return { detector, detectorInfo, classifier: await load("material-features-v1.onnx") };
+        return { detector, classifier: await load("mobilenet-cnn.onnx") };
       } catch (error) {
         await detector.release();
         throw error;
@@ -482,7 +470,6 @@ async function prepareAnalysis(source) {
     const session = await loadModel();
     if (active !== source) return;
     source.session = session;
-    updateDetector();
     byId("analysis-state").textContent = "CNN đã sẵn sàng · Đang chờ khung hình.";
     resetFrame();
   } catch (error) {
@@ -496,40 +483,8 @@ async function prepareAnalysis(source) {
 }
 byId("retry-analysis").addEventListener("click", () => prepareAnalysis(active));
 
-let swapping=false;
-function detectorStatus(info,detail=""){
-  byId("detector-status").textContent=(info.version?"YOLO v"+info.version:"YOLO gốc")+detail;
-}
-async function updateDetector(){
-  const session=active?.session;
-  if(swapping || !session)return;
-  const desired=DetectorHub.desired;
-  if(DetectorHub.same(desired,session.detectorInfo)) {detectorStatus(desired);return;}
-  swapping=true;
-  detectorStatus(session.detectorInfo," · Đang cập nhật");
-  try{
-    const next=await DetectorHub.open(desired);
-    // The current camera and inference loop keep running during download.
-    while(busy && active?.session===session) await new Promise(resolve=>setTimeout(resolve,20));
-    if(active?.session!==session || !DetectorHub.same(desired,DetectorHub.desired)){
-      await next.release();return;
-    }
-    const old=session.detector;
-    session.detector=next;
-    session.detectorInfo=desired;
-    detectorStatus(desired);
-    resetFrame();
-    await old.release();
-  }catch{
-    detectorStatus(session.detectorInfo," · Chưa tải được bản mới");
-  }finally{swapping=false;}
-}
 function syncSharedModel() {
   SortCloud.sync(() => { if (active?.session) resetFrame(); });
-  DetectorHub.check().then(info=>{
-    if(active?.session)updateDetector();
-    else detectorStatus(info);
-  }).catch(()=>{detectorStatus(active?.session?.detectorInfo||DetectorHub.desired," · Chưa đồng bộ");});
 }
 syncSharedModel();
 window.addEventListener("pageshow", e => { if (e.persisted) syncSharedModel(); });
@@ -691,10 +646,9 @@ async function classify() {
     } else {
       stopMotion(source);
     }
-    const evidence = motion?.capture(frame);
-    const result = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target, evidence);
+    motion?.capture(frame);
+    const samples = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target);
     if (!isCurrent()) return;
-    const samples = result.map(object => applyExamples(object));
     objects = motion && motion === source.motion ? motion.commit(samples) : samples;
     [frame, resultFrame] = [resultFrame, frame];
     renderScores();

@@ -103,7 +103,7 @@ async function reload(){
     if(current) file=current;
     else release();
   }
-  summary(); library(); models(); timeline(); renderDetectors();
+  summary(); library(); models(); timeline(); renderCoverage();
 }
 $("filter").oninput=library;
 $("login").onsubmit=e=>{
@@ -385,8 +385,8 @@ async function model(name){
 $("suggest").onclick=()=>task(async()=>{
   if(boxes.length && !confirm("Thay các khung đang sửa bằng gợi ý AI? Bạn có thể hoàn tác."))return;
   msg("Đang tìm vật trong ảnh…");
-  const classifier=await model("material-features-v1");
-  const detector=await studioDetector();
+  const classifier=await model("mobilenet-cnn");
+  const detector=await model("foreground-160");
   const candidates=await detectObjects({classifier,detector},canvas,detection.getContext("2d"),cropContext,()=>true);
   if(!candidates.length) return msg("AI chưa tìm thấy vật. Hãy tự vẽ khung.");
   remember();
@@ -395,10 +395,10 @@ $("suggest").onclick=()=>task(async()=>{
 });
 async function save(approved){
   msg("Đang chuẩn bị dữ liệu…");
-  const cnn=await model("material-features-v1"),features=[];
+  const cnn=await model("mobilenet-cnn"),features=[];
   for(const [i,b] of boxes.entries()){
     msg("Trích xuất đặc trưng CNN cho vật "+(i+1)+"/"+boxes.length+"…");
-    const output=await cnn.run({[cnn.inputNames[0]]:materialTensor(cropContext,canvas,b)});
+    const output=await cnn.run(cnnInputs(cnn,materialTensor(cropContext,canvas,b)));
     const raw=output.sortlab_features.data;
     const norm=Math.sqrt(raw.reduce((s,v)=>s+v*v,0));
     if(!norm || raw.length!==SortHead.width)throw Error("Vùng quá ít chi tiết. Hãy chỉnh lại khung.");
@@ -428,7 +428,7 @@ function models(){
     const current=catalog.active===v, stale=catalog.revision!==model.revision||catalog.active!==model.parent;
     const canRelease=model.released||(!stale && m.safe);
     const block=el("article");
-    block.append(el("strong","v"+v+" · "+displayDate(model.created)),
+    block.append(el("strong","v"+v+" · "+(m.source || "Studio")+" · "+displayDate(model.created)),
       el("p",m.sources+" tệp · "+m.train+" vật để học · "+m.val+" vật để kiểm tra"),
       el("p","Đúng nhãn ("+version(model.parent)+" → v"+v+") "+pct(m.before.accuracy)+" → "+pct(m.after.accuracy)+
         " · Sai số log "+m.before.loss.toFixed(3)+" → "+m.after.loss.toFixed(3)));

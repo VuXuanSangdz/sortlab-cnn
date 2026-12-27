@@ -15,12 +15,12 @@ async function main() {
   ort.env.wasm.wasmPaths = { mjs: pathToFileURL(path.join(assets, "ort-wasm-simd-threaded.mjs")).href };
   ort.env.wasm.wasmBinary = fs.readFileSync(path.join(assets, "ort-wasm-simd-threaded.wasm"));
   const graph = name => ort.InferenceSession.create(fs.readFileSync(path.join(assets, name)), { executionProviders: ["wasm"] });
-  const detector = await graph("detector.onnx");
-  const classifier = await graph("material-features-v1.onnx");
+  const detector = await graph("foreground-160.onnx");
+  const classifier = await graph("mobilenet-cnn.onnx");
   try {
     const vision = vm.runInNewContext(fs.readFileSync("site/vision.js", "utf8") +
       "\n" + fs.readFileSync("site/tracking.js", "utf8") +
-      "\n;({detectObjects, materials, selectBoxes, associateObjects, stabilize, recoveryBoxes, decodeBoxes, spansNeighbors, verifiedCandidate})",
+      "\n;({detectObjects, materials, selectBoxes, cnnInputs, regionsFromMask, materialTensor})",
       { ort, Float32Array });
     assert.equal(new Set(vision.materials.map(material => material.color)).size, 7);
     const scene = createCanvas(1024, 384);
@@ -40,8 +40,19 @@ async function main() {
     assert.equal(objects.length, 2, "Weak subregions must not duplicate a detected object");
     for (const obj of objects) {
       assert.equal(obj.values.length, 7);
-      assert.ok(obj.feature.length >= 16 && obj.feature.length <= 8192);
-      assert.ok(Math.abs(obj.feature.reduce((n, v) => n + v*v, 0) - 1) < 0.001);
+      const crop = vision.materialTensor(createCanvas(224,224).getContext("2d"), scene, obj);
+      const output = await classifier.run(vision.cnnInputs(classifier, crop));
+      const head = require("../site/head.js");
+      const w = Array.from({length:8960}, (_,i)=>Math.sin(i*0.027)*0.1);
+      const adapted = await classifier.run(vision.cnnInputs(classifier, crop, w));
+      const raw = output.sortlab_features.data;
+      const norm = Math.hypot(...raw);
+      const feat = Array.from(raw, x=>x/norm);
+      const expected = head.predict(output[classifier.outputNames[0]].data, feat, w);
+      assert.ok(expected.every((p,i)=>Math.abs(p-adapted.sortlab_prob.data[i])<1e-5));
+      assert.deepEqual(Array.from(obj.values), Array.from(output[classifier.outputNames[0]].data));
+      assert.equal(obj.score, Math.max(...obj.values));
+      assert.equal(obj.index, obj.values.indexOf(obj.score));
       assert.ok(obj.left >= 0 && obj.right <= 1 && obj.top >= 0 && obj.bottom <= 1);
     }
     console.log("Multiple objects, seven scores and frame coordinates verified.");
@@ -69,52 +80,20 @@ async function main() {
     assert.equal(calls, 2, "Only the chosen region should be classified on each single-object pass");
     console.log("Single-object selection and one CNN classification per frame verified.");
 
-    // When two boxes overlap and their detection order reverses, preserve
-    // each visual identity instead of averaging scores across different objects.
-    const left = { left: 0.1, top: 0.2, right: 0.6, bottom: 0.8, area: 0.3, feature: [1, 0],
-      values: [0.76, 0.24], index: 0, score: 0.76, reliable: true };
-    const right = { ...left, left: 0.27, right: 0.77, feature: [0, 1], values: [0.1, 0.9], index: 1, score: 0.9 };
-    const newLeft = { ...left, left: 0.22, right: 0.72, values: [0.47, 0.53], index: 1, score: 0.53 };
-    const newRight = { ...right, left: 0.18, right: 0.68 };
-    const matches = vision.associateObjects([newRight, newLeft], [left, right]);
-    assert.equal(matches.get(newRight), right);
-    assert.equal(matches.get(newLeft), left);
-    assert.equal(vision.stabilize(newLeft, left).index, 0);
-    const foundAgain = vision.stabilize(newLeft, { ...left, lost: true });
-    assert.equal(foundAgain.index, left.index);
-    assert.equal(foundAgain.left, newLeft.left);
-    assert.equal(foundAgain.right, newLeft.right);
-    assert.equal(vision.associateObjects([newLeft, { ...newLeft }], [left]).size, 1);
-    assert.equal(vision.recoveryBoxes([left], []).length, 1);
-    assert.equal(vision.recoveryBoxes([{ ...left, recoveries: 2 }], []).length, 0);
-    assert.equal(vision.recoveryBoxes([{ ...left, reliable: false }], []).length, 0);
-    const geometry = { x: 0, y: 0, w: 100, h: 100 };
-    const own = vision.decodeBoxes({dims:[1,11,1],data:new Float32Array(
-      [35,45,22,35,0,0,0,0,0,0.93,0])},geometry);
-    assert.equal(own[0].detectedLabel,5);
-    assert.equal(own[0].group,3);
-    const proposal = { dims: [1, 9, 3], data: new Float32Array([
-      38, 51, 39, 50, 50, 50, 46, 46, 46, 55, 55, 55,
-      0.87, 0, 0, 0, 0.85, 0.7, 0, 0, 0, 0, 0, 0, 0, 0, 0
-    ]) };
-    assert.equal(vision.decodeBoxes(proposal, geometry, 0.08).length, 2,
-      "Keep neighboring materials while suppressing a second label at the same center");
-    const merged = { left: 0.05, right: 0.85, top: 0.15, bottom: 0.85, area: 0.56 };
-    assert.equal(vision.spansNeighbors(merged, [left, right]), true);
-    assert.equal(vision.spansNeighbors(merged, [left]), false);
-    const borderline = { ...right, reliable: false, tentative: true, group: 0 };
-    assert.equal(vision.verifiedCandidate([left, borderline], [], borderline, right.feature, 4), false);
-    assert.equal(vision.verifiedCandidate([left, borderline], [], borderline, right.feature, 1), true);
-    assert.equal(vision.verifiedCandidate([left, right], [], borderline, right.feature, 4), true);
-    const misleading = { ...left, index: 1, score: 0.99, values: [0.01, 0.99] };
-    let stable = left;
-    for (let frame = 0; frame < 3; frame++) {
-      stable = vision.stabilize(misleading, stable, true);
-      assert.equal(stable.index, left.index);
+    const mask = { dims: [1,1,160,160], data: new Float32Array(160 * 160) };
+    mask.data.fill(0.49);
+    assert.equal(vision.regionsFromMask(mask).length, 0);
+    for (let y = 0; y < 32; y++) {
+      mask.data.fill(0.91, y*160, y*160+16);
+      mask.data.fill(0.84, y*160+17, y*160+35);
     }
-    stable = vision.stabilize(misleading, stable, false);
-    assert.equal(stable.index, 1, "Repeated clean evidence can correct the original label");
-    console.log("Overlap, label stability and bounded recovery verified.");
+    mask.data[159] = 1;
+    assert.equal(vision.regionsFromMask(mask).length, 2, "Keep separate components, suppress isolated pixels");
+    mask.data.fill(0);
+    for (let y=20; y<75; y++) mask.data.fill(1,y*160+15,y*160+70);
+    for (let y=65; y<120; y++) mask.data.fill(1,y*160+60,y*160+115);
+    assert.equal(vision.regionsFromMask(mask).length,2,"Separate two lobes joined by a narrow bridge");
+    assert.throws(() => vision.regionsFromMask({dims:[1,7],data:[]}));
   } finally {
     await classifier.release();
     await detector.release();

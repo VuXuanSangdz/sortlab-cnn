@@ -90,21 +90,6 @@ video.addEventListener("webkitbeginfullscreen", () => {
   else video.webkitExitFullscreen?.();
 });
 
-function exampleStatus() {
-  byId("example-status").textContent = examples.length + " mẫu đã học trên thiết bị này.";
-}
-async function refreshExamples() {
-  try {
-    await readExamples();
-    canLearn = true;
-    exampleStatus();
-  } catch (error) {
-    canLearn = false;
-    byId("example-status").textContent = "Trình duyệt chưa cho phép lưu mẫu trên thiết bị.";
-    console.error(error);
-  }
-  renderScores();
-}
 for (const [index, material] of materials.entries()) {
   byId("sample-label").add(new Option(material.name, String(index)));
 }
@@ -125,8 +110,8 @@ function previewExample() {
 }
 
 byId("teach").addEventListener("click", () => {
-  const items = objects?.filter(object => !object.held);
-  if (!items?.length || !canLearn) return;
+  const items = objects;
+  if (!items?.length) return;
   const image = document.createElement("canvas");
   image.width = resultFrame.width;
   image.height = resultFrame.height;
@@ -135,33 +120,25 @@ byId("teach").addEventListener("click", () => {
   const options = snapshot.items.map((obj, i) =>
     new Option("Vật " + (i + 1) + " · " + materials[obj.index].name + " " + percent(obj.score), String(i)));
   byId("sample-object").replaceChildren(...options);
-  byId("sample-message").textContent = "Chọn đúng loại rác trước khi lưu mẫu.";
+  byId("sample-message").textContent = "Kiểm tra nhãn rồi tải ảnh để đưa vào Kho huấn luyện.";
   previewExample();
   review.showModal();
 });
 byId("sample-object").addEventListener("change", previewExample);
 byId("close-review").addEventListener("click", () => review.close());
 review.addEventListener("close", () => { snapshot = null; });
-byId("save-example").addEventListener("click", async () => {
+byId("save-example").addEventListener("click", () => {
   if (!snapshot) return;
-  const current = snapshot;
-  const selected = current.items[Number(byId("sample-object").value)];
-  const label = Number(byId("sample-label").value);
-  const button = byId("save-example");
-  button.disabled = true;
-  try {
-    await teachExample(selected.feature, label);
-    if (snapshot === current && review.open) review.close();
-    exampleStatus();
-    resetFrame();
-  } catch (error) {
-    byId("sample-message").textContent = "Chưa lưu được mẫu. Kiểm tra dung lượng hoặc quyền lưu trữ rồi thử lại.";
-    console.error(error);
-  } finally {
-    button.disabled = false;
-  }
+  const { items, image } = snapshot;
+  const item = items[Number(byId("sample-object").value)];
+  const box = item.capture ?? item;
+  const crop = document.createElement("canvas");
+  crop.width = Math.max(1, Math.round((box.right - box.left) * image.width));
+  crop.height = Math.max(1, Math.round((box.bottom - box.top) * image.height));
+  crop.getContext("2d").drawImage(image, -box.left * image.width, -box.top * image.height);
+  const link = document.createElement("a");
+  link.href = crop.toDataURL("image/jpeg", 0.96);
+  link.download = materials[Number(byId("sample-label").value)].name + "-" + Date.now() + ".jpg";
+  link.click();
+  review.close();
 });
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refreshExamples();
-});
-refreshExamples();

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d392f">
+<title>SortLab | Phương pháp nhận dạng bằng CNN</title>
+<link href="style.css" rel="stylesheet">
+<style>
+main.container,.brand.container{max-width:880px}
+main{padding:32px 0 56px}
+main h1{font-size:clamp(1.7rem,4vw,2.45rem);line-height:1.22;letter-spacing:-.035em;margin:12px 0 16px}
+main h2{font-size:1.28rem;line-height:1.3;margin:1.6em 0 .55em}
+p,li{line-height:1.65;margin:.55em 0}
+main p,li{color:#304f46}
+.eyebrow{color:#247252;font-size:.78rem;font-weight:750;letter-spacing:.14em}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem;margin:1.6rem 0;padding:0;list-style:none}
+.steps li{background:white;border:1px solid var(--line);border-radius:16px;margin:0;padding:1rem;font-size:.95em}
+.steps b,.steps small{display:block}
+.steps b{font-size:1.06rem;margin:.35rem 0}
+.steps small{font-weight:700;color:#19714b;letter-spacing:.06em}
+.note{background:#e3f2e2;border-left:4px solid #2e855a;padding:.85em 1em;border-radius:0 12px 12px 0}
+.refs{font-size:.92em}
+nav button{padding:.45rem .9rem;min-height:36px;color:var(--forest);background:var(--leaf);font-size:.88rem}
+@media(max-width:660px){.steps{grid-template-columns:1fr;gap:.45rem}.brand nav{display:flex;gap:.7rem}.brand nav a{display:block!important;align-self:center}.steps li{padding:.8rem 1rem}.brand b{font-size:1.13rem}}
+@page{size:A4;margin:16mm}
+@media print{html,body{background:white;font:11pt/1.4 Arial,sans-serif}header{display:none}
+main.container{width:100%;padding:0}p,li{line-height:1.45}.steps{grid-template-columns:repeat(3,1fr)}.steps li{padding:.65em}
+.next{break-before:page}h2{break-after:avoid}li,.note{break-inside:avoid}a{color:inherit}}
+</style>
+</head>
+<body>
+<header><div class="brand container"><b><i class="brand-mark"></i>SortLab<span>.</span></b>
+<nav><a href="./?base=1">Quét thử</a><button type="button" onclick="window.print()">In / Lưu PDF</button></nav>
+</div></header>
+<main class="container">
+<div class="eyebrow">SORTLAB &nbsp; / &nbsp; PHƯƠNG PHÁP NGHIÊN CỨU</div>
+<h1>Nhận dạng và phân loại rác thải bằng mạng nơ-ron tích chập</h1>
+<p>SortLab sử dụng hai CNN nối tiếp để xử lý ảnh từ camera hoặc video. U²-NetP tạo mặt nạ vùng nổi bật. MobileNetV2 phân loại từng vùng thành một trong bảy nhóm rác. Cả hai mạng chạy trên thiết bị bằng ONNX Runtime Web.</p>
+<ol class="steps" aria-label="Quy trình nhận dạng">
+<li><small>01 &nbsp; TÁCH VÙNG</small><b>U²-NetP</b>Khung hình RGB 160 × 160 → mặt nạ độ nổi bật.</li>
+<li><small>02 &nbsp; TẠO KHUNG</small><b>Vùng liên thông</b>Ngưỡng 0,5 → khung chữ nhật → cắt từ ảnh đầu vào.</li>
+<li><small>03 &nbsp; PHÂN LOẠI</small><b>MobileNetV2</b>Ảnh RGB 224 × 224 → Softmax → nhãn và điểm.</li>
+</ol>
+<h2>Từ khung hình đến từng vật</h2>
+<p>Ảnh phân tích có cạnh dài tối đa 960 pixel. Trước khi đưa vào U²-NetP, chương trình đổi kích thước và chuẩn hóa từng kênh RGB. Mô hình dùng kiến trúc tích chập lồng nhau để tổng hợp thông tin ở nhiều tỷ lệ. Bản web giảm kích thước đầu vào từ 320 xuống 160 pixel mỗi chiều để giảm khối lượng tính toán.</p>
+<p>Các điểm có giá trị từ 0,5 được nối theo bốn hướng. Mỗi vùng phải có ít nhất 160 điểm và khung rộng, cao ít nhất 4 pixel trên mặt nạ. Với một vùng lớn có cầu nối hẹp, phép co hình thái giúp tìm hai phần tách biệt để dựng lại hai khung. Chế độ <b>Một vật</b> ưu tiên vùng chứa điểm chạm, sau đó chọn vùng có tâm gần nhất. Chế độ <b>Nhiều vật</b> xử lý tối đa tám vùng lớn nhất trong mỗi lượt.</p>
+<h2>Cách CNN quyết định nhãn</h2>
+<p>MobileNetV2 nhận ảnh cắt với giá trị màu trong khoảng [−1, 1]. Các khối tích chập tách theo kênh và kết nối dư đảo trích đặc trưng. Phép lấy trung bình toàn cục tạo vector 1.280 chiều. Lớp phân loại và Softmax cho bảy điểm có tổng bằng 1. Hệ thống lấy nhãn có điểm cao nhất.</p>
+<p>Bảy nhóm gồm lon kim loại, thủy tinh, hữu cơ, rác khác, giấy, chai nhựa và nhựa khác. Mỗi nhóm có một màu dùng chung cho khung và thanh điểm. Ngưỡng hiển thị mặc định là 65%. Dự đoán dưới ngưỡng có dấu hỏi.</p>
+<p class="note"><b>Phạm vi của CNN.</b> Hai mạng thực hiện tách vùng và phân loại. Việc nhóm điểm ảnh, chọn khung, bám chuyển động và vẽ nhãn là các bước xử lý bổ trợ. Bộ bám khung chỉ cập nhật vị trí hiển thị giữa các lượt suy luận, không quyết định loại rác.</p>
+<h2 class="next">Thiết lập thí nghiệm có thể lặp lại</h2>
+<p>Mở <a href="./?base=1">bản CNN gốc cố định</a> để chạy cùng trọng số trên các thiết bị. Bản này bỏ qua mọi phiên bản đã huấn luyện thêm. Dùng một video cố định, ghi rõ thiết bị, trình duyệt, điều kiện ánh sáng và ngưỡng. Tải nhật ký CSV để xem phiên bản CNN, thời điểm, tọa độ và bảy điểm của mỗi vùng.</p>
+<p>Khi dùng Studio hoặc Google Colab, có thể huấn luyện thêm lớp Dense 7 × 1.280 trong đầu phân loại của MobileNetV2. Lớp này học phần hiệu chỉnh trên đặc trưng đã chuẩn hóa. Mạng trích đặc trưng và U²-NetP được giữ cố định. Phiên bản cơ sở dùng trực tiếp đầu ra gốc của MobileNetV2.</p>
+<h2>Đánh giá phân loại và khoanh vùng</h2>
+<ol>
+<li><b>Chia dữ liệu theo nguồn.</b> Đặt toàn bộ khung của cùng video vào cùng một tập. Dùng tập xác thực để chọn phiên bản. Giữ riêng ảnh và video chưa dùng khi chọn mô hình để kiểm tra cuối cùng.</li>
+<li><b>Phân loại.</b> So sánh nhãn dự đoán trên từng vùng khoanh thủ công với nhãn thật. Tính độ chính xác bằng số vùng đúng chia tổng số vùng kiểm tra. Báo cáo ma trận nhầm lẫn và F1 trung bình theo lớp khi tần suất các loại rác chênh lệch.</li>
+<li><b>Toàn hệ thống.</b> Với từng khung đã gán nhãn, ghép một dự đoán với tối đa một vật thật cùng lớp. Có thể chọn IoU ≥ 0,5, trong đó IoU bằng diện tích giao chia diện tích hợp. Đếm cả dự đoán thừa và vật bỏ sót để tính precision, recall và F1. CSV chỉ lưu khung có kết quả nên cần đối chiếu thêm khung trống.</li>
+<li><b>Tốc độ.</b> Đo riêng số lượt CNN mỗi giây và tốc độ phát video. So sánh cùng cảnh khi có một vật, nhiều vật tách rời, che khuất và di chuyển.</li>
+</ol>
+<p class="note"><b>Giới hạn.</b> Điểm 95% trên một khung biểu thị độ tin cậy của dự đoán đó. Muốn báo cáo độ chính xác cần bộ kiểm tra có nhãn. U²-NetP có thể gộp hai vật chạm nhau, bỏ sót vật nhỏ hoặc chọn nền nổi bật. Mô hình bảy lớp vẫn có thể gán nhãn cho vật ngoài tập huấn luyện.</p>
+<h2>Tài liệu và trọng số</h2>
+<div class="refs">
+<p>Qin và cộng sự (2020). <a href="https://arxiv.org/abs/2005.09007">U²-Net</a> · <a href="https://github.com/xuebinqin/U-2-Net">Mã nguồn</a> · <a href="https://github.com/danielgatis/rembg/blob/main/rembg/sessions/u2netp.py">Bản ONNX qua rembg</a>.</p>
+<p>Sandler và cộng sự (2018). <a href="https://arxiv.org/abs/1801.04381">MobileNetV2</a>. Trọng số <a href="https://huggingface.co/sengtha/iany-waste-v1">iAny Waste v1</a> của iAny (E-KHMER Technology), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Dữ liệu gốc gồm TrashNet, Drinking Waste Classification và Waste Classification Data. SortLab bổ sung đầu ra đặc trưng và nhánh huấn luyện vào đồ thị ONNX.</p>
+</div>
+</main>
+</body>
+</html>

@@ -71,75 +71,6 @@ async function selectSide(page, side) {
   await checkSingle(page, side);
 }
 
-async function checkOcclusion(page) {
-  // Replay the two real camera crops with controlled detector omissions.
-  const report = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 640;
-    canvas.height = 480;
-    const ctx = canvas.getContext("2d");
-    const tracker = new MotionTracker();
-    const crops = objects.map(o => o.capture ?? o).sort((a, b) => a.left - b.left);
-    function draw(step) {
-      ctx.fillStyle = "#555";
-      ctx.fillRect(0, 0, 640, 480);
-      return crops.map((crop, i) => {
-        const x = (i === 0 ? 50 + step * 10 : 350 - step * 6);
-        const y = 135 + step * 2 + i * 14;
-        ctx.drawImage(resultFrame, crop.left * resultFrame.width, crop.top * resultFrame.height,
-          (crop.right - crop.left) * resultFrame.width, (crop.bottom - crop.top) * resultFrame.height,
-          x, y, 224, 180);
-        return { ...crop, left: x / 640, right: (x + 224) / 640, top: y / 480, bottom: (y + 180) / 480,
-          area: 224 * 180 / (640 * 480) };
-      });
-    }
-    const both = draw(0);
-    tracker.capture(canvas);
-    const initial = tracker.commit(both);
-    tracker.capture(canvas);
-    tracker.commit(both);
-    for (let step = 1; step <= 10; step++) {
-      draw(step);
-      tracker.advance(canvas);
-    }
-    const overlapping = draw(10);
-    tracker.capture(canvas);
-    const missing = tracker.commit([overlapping[1]]);
-    const kept = missing.length === 2 && missing[0].held && missing[0].index === initial[0].index;
-    const apart = draw(9);
-    tracker.capture(canvas);
-    const restored = tracker.commit([apart[1], apart[0]]);
-    const same = restored.length === 2 && restored.every((o, i) =>
-      o.id === initial[i].id && o.index === initial[i].index && !o.held);
-    // Simulate a slower phone without depending on host CPU speed.
-    tracker.lastCommit -= 800;
-    for (const track of tracker.tracks) track.lastSeen -= 1250;
-    tracker.capture(canvas);
-    const slow = tracker.commit([]);
-    const stayed = slow.length === 2 && slow.every(o => o.held);
-    for (const track of tracker.tracks) track.lastSeen -= 850;
-    const timeLimit = tracker.visible().length === 0;
-    tracker.capture(canvas);
-    tracker.commit(apart);
-    tracker.capture(canvas);
-    tracker.commit(apart);
-    for (let gap = 0; gap < 4; gap++) {
-      tracker.capture(canvas);
-      tracker.commit([]);
-    }
-    const expired = tracker.visible().length === 0;
-    tracker.capture(canvas);
-    const again = tracker.commit([apart[1], apart[0]]);
-    const reacquired = again.length === 2 && again.every((o, i) =>
-      o.id === initial[i].id && o.index === initial[i].index && !o.held);
-    return { kept, same, stayed, timeLimit, expired, reacquired };
-  });
-  assert.deepEqual(report, {
-    kept: true, same: true, stayed: true, timeLimit: true, expired: true, reacquired: true
-  });
-  console.log("Partial occlusion, track identity, recovery and expiry verified.");
-}
-
 async function checkTracking(page) {
   await page.evaluate(async () => {
     await window.testClip;
@@ -147,7 +78,17 @@ async function checkTracking(page) {
   });
   await page.waitForFunction(() => video.videoHeight === 480 && objects?.length === 2 &&
     objects.some(o => o.index === 0 && o.bottom < 0.55) && objects.some(o => o.top > 0.45));
-  await checkOcclusion(page);
+  assert.ok(await page.evaluate(() => {
+    const tracker = new MotionTracker();
+    tracker.capture(video);
+    const before = tracker.commit(objects);
+    tracker.capture(video);
+    const changed = objects.map(o=>({...o, index:(o.index+1)%7}));
+    const next = tracker.commit(changed);
+    tracker.capture(video);
+    return tracker.commit([]).length === 0 && next.every((o,i)=>o.index === changed[i].index &&
+      o.index !== before[i].index && o.values === changed[i].values);
+  }), "Motion must never override CNN labels or resurrect missing objects");
   await page.evaluate(() => {
     const detect = window.detectObjects;
     window.detectObjects = async (...args) => {
@@ -179,7 +120,7 @@ async function checkTracking(page) {
       await new Promise(resolve => video.requestVideoFrameCallback(() => video.requestVideoFrameCallback(resolve)));
       const pair = positions();
       if (pair.length !== 2 || pair.some((item, i) => item.color !== before[i].color)) {
-        throw Error("Lost or duplicated a moving object, or swapped its color");
+        throw Error("Lost or duplicated a moving object, or swapped its color " + JSON.stringify({step,before,pair,tracks:active.motion?.tracks.map(t=>[t.error,t.misses,t.template.offsets.length,t.dx,t.dy,t.origin.left,t.origin.right])}));
       }
       for (const [i, item] of pair.entries()) {
         const sign = i === 0 ? 1 : -1;
@@ -199,16 +140,16 @@ async function checkTracking(page) {
     }
     const passes = active.passes - initialPass;
     window.finishPass();
-    return { initialPass, passes, scale, fixed, averageError: errors.reduce((a, b) => a + b, 0) / errors.length };
+    return { initialPass, before, passes, scale, fixed, averageError: errors.reduce((a, b) => a + b, 0) / errors.length };
   });
   assert.equal(report.passes, 0);
   assert.ok(report.averageError < 12, JSON.stringify(report));
   assert.ok(Math.abs(report.scale - 1.16) < 0.075 && Math.abs(report.fixed - 1) < 0.075, JSON.stringify(report));
   await page.waitForFunction(previous => active.passes > previous && objects?.length === 2, {}, report.initialPass);
-  assert.ok(await page.evaluate(() => objects.every(o => {
+  assert.ok(await page.evaluate(before => objects.slice().sort((a,b)=>a.top-b.top).every((o,i) => {
     const x = (o.left + o.right) * 320;
-    return Math.abs(x - (o.index === 0 ? 229 : 411)) < 18;
-  })), "Late inference must not rewind the boxes");
+    return Math.abs(x - (before[i].x + (i === 0 ? 84 : -84))) < 18;
+  }), report.before), "Late inference must not rewind the boxes");
   await checkOverlay(page, false);
   await page.evaluate(() => window.movePair(null));
   await page.waitForFunction(() => objects?.length === 0 && !document.querySelector(".object-box"));
@@ -285,7 +226,7 @@ async function main() {
       const originalFetch = window.fetch;
       let firstLoad = true;
       window.fetch = (...args) => {
-        if (firstLoad && String(args[0]).endsWith("detector.onnx")) {
+        if (firstLoad && String(args[0]).endsWith("foreground-160.onnx")) {
           firstLoad = false;
           return Promise.resolve(new Response(null, {status: 503}));
         }
@@ -411,19 +352,10 @@ async function main() {
 
     await page.click("#teach");
     await page.waitForSelector("#review[open]");
-    const corrected = await page.evaluate(() => {
-      if (byId("sample-object").options.length < 2) throw Error("Missing sample selection");
-      const first = snapshot.items[0];
-      // Assign a deliberately different label, exclusively inside the test browser.
-      return { label: (first.index + 1) % materials.length, center: (first.left + first.right) / 2 };
-    });
-    await page.select("#sample-label", String(corrected.label));
-    await page.click("#save-example");
-    await page.waitForFunction(({label, center}) =>
-      byId("example-status").textContent.startsWith("1 mẫu") && !byId("review").open &&
-      objects?.some(o => o.index === label && Math.abs((o.left + o.right) / 2 - center) < 0.08),
-      {timeout: 45000}, corrected);
-
+    assert.ok(await page.evaluate(() => byId("sample-object").options.length >= 2));
+    await page.click("#close-review");
+    assert.ok(await page.evaluate(() => typeof applyExamples === "undefined" &&
+      typeof DetectorHub === "undefined" && objects.every(o => o.index === o.values.indexOf(Math.max(...o.values)))));
     await page.evaluate(async () => {
       const file = document.getElementById("file");
       const transfer = new DataTransfer();
@@ -434,8 +366,6 @@ async function main() {
     await page.waitForFunction(() => document.getElementById("mode").textContent === "Video" &&
       document.querySelectorAll(".object-box").length >= 2 && document.getElementById("preview").currentTime > 0,
       { timeout: 45000 });
-    await page.waitForFunction(({label, center}) => objects?.some(o =>
-      o.index === label && Math.abs((o.left + o.right) / 2 - center) < 0.08), {timeout: 20000}, corrected);
     await checkOverlay(page, false);
     await page.evaluate(() => {
       // Emulate mobile browsers that reserve native fullscreen for video alone.
@@ -464,19 +394,7 @@ async function main() {
     await page.click("#stop");
     await page.waitForFunction(() => document.getElementById("preview").hidden && !document.querySelector(".object-box"));
     await page.reload();
-    await page.waitForFunction(() => byId("example-status").textContent.startsWith("1 mẫu"));
-    assert.ok(await page.evaluate(label => {
-      const feature = examples[0].feature;
-      const other = (label + 1) % materials.length;
-      const base = { index: other, score: 1, values: materials.map((_, i) => i === other ? 1 : 0) };
-      const similar = new Float32Array(feature);
-      similar[0] += 0.02;
-      const norm = Math.hypot(...similar);
-      for (let i = 0; i < similar.length; i++) similar[i] /= norm;
-      return applyExamples({...base, feature: similar}).index === label &&
-        applyExamples({...base, feature: Float32Array.from(feature, x => -x)}).index === other;
-    }, corrected.label));
-    console.log("Inline, expanded, rotation, fallback, colored boxes and confirmed learning across video and reload passed.");
+    assert.ok(await page.evaluate(() => typeof applyExamples === "undefined" && !window.DetectorHub));
     console.log("Mobile preview check passed:", JSON.stringify(sample), "File playback and source cleanup passed.");
   } finally {
     try { await browser?.close(); }

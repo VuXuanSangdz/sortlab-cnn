@@ -10,10 +10,8 @@
   <script defer src="assets/ort.wasm.min.js"></script>
   <script defer src="head.js"></script>
   <script defer src="cloud.js"></script>
-  <script defer src="detector.js"></script>
   <script defer src="vision.js"></script>
   <script defer src="tracking.js"></script>
-  <script defer src="learning.js"></script>
   <script defer src="app.js"></script>
   <script defer src="viewer.js"></script>
 </head>
@@ -58,7 +56,7 @@
             <button id="expand" type="button" aria-pressed="false" disabled>Toàn màn hình</button>
             <button id="resume-camera" type="button" hidden>Tiếp tục camera</button>
             <button id="retry-analysis" type="button" hidden>Thử lại nhận dạng</button>
-            <button id="teach" type="button" disabled>Học từ khung này</button>
+            <button id="teach" type="button" disabled>Lưu ảnh mẫu</button>
           </div>
           <div id="playback" hidden>
             <button type="button" id="play">Phát</button>
@@ -66,7 +64,7 @@
             <output id="position" for="seek">0:00</output>
           </div>
           <dialog id="review" aria-labelledby="review-title">
-            <h2 id="review-title">Dạy máy nhận dạng</h2>
+            <h2 id="review-title">Lưu mẫu để gán nhãn</h2>
             <label for="sample-object">Vật trong khung đã chụp</label>
             <select id="sample-object"></select>
             <canvas id="sample-crop" width="320" height="180" aria-label="Ảnh vùng vật đang chọn"></canvas>
@@ -74,7 +72,7 @@
             <select id="sample-label"></select>
             <p id="sample-message" role="status">Chọn đúng loại rác trước khi lưu mẫu.</p>
             <div class="actions">
-              <button type="button" id="save-example">Xác nhận và học</button>
+              <button type="button" id="save-example">Tải ảnh JPG</button>
               <button type="button" id="close-review">Đóng</button>
             </div>
           </dialog>
@@ -85,8 +83,8 @@
           <button type="button" id="stop" disabled><i class="stop-icon" aria-hidden="true"></i>Dừng</button>
           <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
         </div>
-        <p id="example-status" role="status">Mẫu học được lưu trong trình duyệt trên thiết bị này.</p>
-        <p class="cloud-info"><span id="shared-model">Mô hình gốc</span> · <span id="detector-status">YOLO gốc</span> · <a href="studio.html">Gán nhãn và huấn luyện</a></p>
+        <p class="cloud-info"><b>CNN</b> · U²-NetP + MobileNetV2 · <span id="shared-model">Bản gốc</span></p>
+        <p class="cloud-info"><a href="phuong-phap.html">Phương pháp và báo cáo</a> · <a href="studio.html">Gán nhãn và huấn luyện</a></p>
       </section>
 
       <section class="panel results" aria-labelledby="resultTitle">
@@ -121,8 +119,9 @@
 
     <details id="model">
       <summary>Thông tin mô hình</summary>
-      <p><a href="https://huggingface.co/Jeremy341/MIRA-AI">MIRA YOLO11n EXP-019</a> tìm các vùng chứa rác trên toàn khung hình. MobileNetV2 phân loại từng vùng vào bảy nhóm. Dấu hỏi biểu thị dự đoán dưới ngưỡng. Nhãn <b>Đang bám</b> dùng điểm dự đoán gần nhất trong lúc hệ thống theo dõi chuyển động để tìm lại vật. Bạn có thể lưu mẫu khi hệ thống nhận dạng lại vật đó.</p>
-      <p>Điểm dự đoán kết hợp đầu ra của mô hình và độ tương đồng với các mẫu đã xác nhận. Mỗi nhóm giữ tối đa 24 mẫu gần nhất trên thiết bị, chỉ lưu đặc trưng ảnh và nhãn. Hiệu năng ngoài thực tế phụ thuộc vào ánh sáng, nền và mẫu vật.</p>
+      <p><a href="https://github.com/xuebinqin/U-2-Net">U²-NetP</a> tách vùng nổi bật. MobileNetV2 phân loại từng vùng vào bảy nhóm rác. Hai vật chạm nhau có thể tạo thành một vùng. Đặt vật trên nền đơn giản và để một khoảng trống giữa các vật.</p>
+      <p>Phần trăm là điểm Softmax của CNN. Dấu hỏi đánh dấu điểm dưới ngưỡng. Lưu ảnh mẫu chỉ tải ảnh về máy. Để dùng ảnh cho huấn luyện, hãy tải vào kho và duyệt nhãn.</p>
+      <p><a href="./?base=1">Quét bằng CNN gốc cố định</a> · <a href="phuong-phap.html">Xem phương pháp và cách đánh giá</a></p>
       <p>Mô hình phân loại do iAny (E-KHMER Technology) công bố theo CC BY 4.0, huấn luyện trên TrashNet, Drinking Waste Classification và Waste Classification Data. <a href="https://huggingface.co/sengtha/iany-waste-v1">Hồ sơ mô hình</a> · <a href="https://github.com/garythung/trashnet">TrashNet</a> · <a href="https://creativecommons.org/licenses/by/4.0/">Giấy phép mô hình</a></p>
     </details>
   </main>

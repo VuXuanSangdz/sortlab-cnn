@@ -21,7 +21,7 @@ async function main(){
   await db.init(pool);
   let base;
   const web=http.createServer((req,res)=>{
-    const file=path.resolve(root,"."+req.url);
+    const file=path.resolve(root,"."+req.url.split("?")[0]);
     if (!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404).end();return;}
     res.setHeader("Content-Type",({".js":"text/javascript",".html":"text/html",".mjs":"text/javascript",".css":"text/css",".wasm":"application/wasm"})[path.extname(file)]||"application/octet-stream");
     if(req.url==="/cloud.js") return res.end(fs.readFileSync(file,"utf8").replace(/https:\/\/[^"]+\/v1/,base+"/v1").replace('location.protocol !== "https:"','false'));
@@ -118,48 +118,26 @@ async function main(){
     await page.click("#issue-code");await idle();
     const code=await page.$eval("#colab-code",i=>i.value);
     assert.match(code,/^slc_/);
-    assert.equal((await fetch(base+"/v1/colab/data",{headers:{Authorization:"Bearer "+code}})).status,200);
-    const counts=[1,0,0,0,0,1,0];
-    const graph=require("./test-graph.cjs")({train:counts,val:counts});
-    const upload=await fetch(base+"/v1/colab/result",{method:"POST",body:graph.bytes,
-      headers:{Authorization:"Bearer "+code,"X-SortLab-Report":JSON.stringify(graph.report)}});
+    const headers={Authorization:"Bearer "+code,"Content-Type":"application/json"};
+    const training=await (await fetch(base+"/v1/colab/features",{headers})).json();
+    assert.equal(training.train.length,2);
+    const upload=await fetch(base+"/v1/colab/head",{method:"POST",headers,
+      body:JSON.stringify({schema:training.schema,weights:Array(8960).fill(0)})});
     assert.equal(upload.status,200);
-    await page.click("#refresh-yolo");await idle();
-    await page.click("#detector-list .primary");await idle();
-    const report=await page.evaluate(()=>catalog.detectors[0].review);
-    assert.equal(report.frames,2);
-    assert.equal(report.safe,false);
+    await page.click("#refresh-head"); await idle();
+    const metrics=await page.evaluate(()=>catalog.models[0].metrics);
+    assert.equal(metrics.source,"Colab");
+    assert.equal(metrics.safe,false);
     await shot("colab-trial");
-    // In-memory release fixture to test hot-swapping the WASM session without
-    // exposing the test model or authorizing any release in production.
+    await page.click("#versions article button"); await idle();
     const scanner=await browser.newPage();
+    await scanner.goto(url+"/index.html?base=1");
+    assert.equal(await scanner.evaluate(()=>SortCloud.version),0);
     await scanner.goto(url+"/index.html");
-    await scanner.evaluate(()=>{
-      const c=document.createElement("canvas");c.width=400;c.height=320;
-      const ctx=c.getContext("2d"),stream=c.captureStream(16);
-      window.testCamera=stream;
-      Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>stream});
-      setInterval(()=>{ctx.fillStyle="#bbb";ctx.fillRect(0,0,400,320);ctx.fillStyle="#444";
-        ctx.fillRect(Date.now()%230,90,150,110);},65);
-    });
-    await scanner.click("#camera");
-    await scanner.waitForFunction(()=>active?.passes>0 && active?.session?.detectorInfo.version===0);
-    if(process.env.YOLO_SMOKE_MODEL){
-      const bytes=fs.readFileSync(process.env.YOLO_SMOKE_MODEL);
-      await pg.query("UPDATE detectors SET model=$1,digest=$2 WHERE version=1",[bytes,db.sha(bytes)]);
-    }
-    await pg.exec("UPDATE detectors SET released=true; UPDATE studio SET detector=1");
-    for(const wanted of [1,0]) {
-      if(!wanted)await pg.exec("UPDATE studio SET detector=0");
-      await scanner.evaluate(()=>syncSharedModel());
-      await scanner.waitForFunction(v=>active?.session?.detectorInfo.version===v && !swapping,{},wanted);
-      const passes=await scanner.evaluate(()=>active.passes);
-      await scanner.waitForFunction(n=>active.passes>n && !video.paused && video.srcObject===window.testCamera,{},passes);
-    }
+    await scanner.waitForFunction(()=>SortCloud.version>0);
     await scanner.close();await page.bringToFront();
-    await page.click("#refresh-yolo");await idle();
-    assert.equal(await page.evaluate(()=>catalog.detector),0);
-    console.log("Colab exchange, browser evaluation, ONNX sync and fallback verified locally.");
+    await page.click("#reset");await idle();
+    console.log("CNN training exchange, verification, sync, base mode and rollback passed.");
     await page.click("#edit-tab");
     await page.evaluate(async()=>{
       const src=document.createElement("canvas");src.width=480;src.height=320;

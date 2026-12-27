@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test.cjs yolo.test.cjs",
+    "test": "node --test test.cjs",
     "start": "node server.cjs"
   },
   "dependencies": {
