@@ -234,7 +234,7 @@ async function main() {
       const originalFetch = window.fetch;
       let firstLoad = true;
       window.fetch = (...args) => {
-        if (firstLoad && String(args[0]).endsWith("foreground-160.onnx")) {
+        if (firstLoad && String(args[0]).endsWith("localizer.onnx")) {
           firstLoad = false;
           return Promise.resolve(new Response(null, {status: 503}));
         }
@@ -269,6 +269,11 @@ async function main() {
     await selectSide(page, "right");
     await page.click("#multi");
     await checkOverlay(page, true);
+    await page.click("#detailed");
+    await page.waitForFunction(() => objects?.length === 2 && objects.every(o => o.detailed));
+    await checkOverlay(page, true);
+    await page.click("#detailed");
+    await page.waitForFunction(() => objects?.length === 2 && objects.every(o => !o.detailed));
     await page.setViewport({ width: 844, height: 390, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await checkOverlay(page, true);
     await page.click("#expand");
@@ -395,6 +400,8 @@ async function main() {
     await page.click("#close-review");
     await page.click("#multi");
     await checkOverlay(page, false);
+    await page.click("#detailed");
+    await page.waitForFunction(() => objects?.length >= 2 && objects.every(o => o.detailed));
     assert.equal(await page.evaluate(() => video.currentTime), pausedAt);
     console.log("Touch selection, confidence labels, live switching and paused video reclassification passed.");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));

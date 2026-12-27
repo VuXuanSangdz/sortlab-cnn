@@ -10,6 +10,7 @@ const marks = byId("boxes");
 const viewerTools = document.querySelector(".viewer-tools");
 const center = { x: 0.5, y: 0.5 };
 let target = null;
+let detailed = false;
 const historyLimit = 600;
 let frame = document.createElement("canvas");
 let resultFrame = document.createElement("canvas");
@@ -55,7 +56,8 @@ function updateMode() {
   byId("multi").setAttribute("aria-pressed", String(!single));
   byId("mode-help").textContent = single
     ? "Chạm vào vật cần nhận dạng. Mặc định chọn vật gần tâm."
-    : "Quét toàn khung hình và gắn nhãn cho từng vật.";
+    : detailed ? "Quét kỹ 10 vùng để tách vật sát nhau. Có thể xuất hiện thêm khung thừa."
+      : "Mỗi vật có một khung. Bật Quét kỹ nếu vật nằm sát nhau.";
   byId("score-help").textContent = single
     ? "Độ tin cậy của 7 nhóm cho vật đang chọn."
     : "Độ tin cậy cao nhất của từng nhóm trong khung hình.";
@@ -73,6 +75,13 @@ function changeTarget(point) {
   resetFrame();
 }
 
+byId("detailed").addEventListener("click", () => {
+  detailed = !detailed;
+  byId("detailed").setAttribute("aria-pressed", String(detailed));
+  updateMode();
+  if (active?.session) byId("analysis-state").textContent = detailed ? "Đang quét kỹ…" : "Đang phân tích khung hình…";
+  resetFrame();
+});
 byId("single").addEventListener("click", () => { if (!target) changeTarget(center); });
 byId("multi").addEventListener("click", () => { if (target) changeTarget(null); });
 focusArea.addEventListener("click", event => {
@@ -204,7 +213,9 @@ function recordSample(source, frameTime) {
     const bounds = object.capture ?? object;
     history.push({
       left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom,
-      model: "U2NetP + MobileNetV2 v" + object.version,
+      model: "Mobile Object Localizer + MobileNetV2 " +
+        (object.version ? "Studio v" + object.version : SortCloud.fixed ? "iAny" : "thực địa v1"),
+      scan: object.detailed ? "Quét kỹ" : "Tiêu chuẩn", locationScore: object.locationScore,
       score: object.score, values: object.values, name: materials[object.index].name,
       accepted: object.score >= Number(threshold.value) / 100,
       timestamp, mode: source.file ? "Video" : "Camera",
@@ -236,7 +247,7 @@ function recordSample(source, frameTime) {
 function exportCsv() {
   const csvRow = fields => fields.map(value => '"' + String(value ?? "").replaceAll('"', '""') + '"').join(",");
   const headings = ["Thời điểm (UTC)", "Nguồn", "Giây trong video", "Nhóm dự đoán", "Điểm", "Ngưỡng (%)", "Chấp nhận", "Trái (0–1)", "Trên (0–1)", "Phải (0–1)", "Dưới (0–1)", ...labels];
-  headings.push("Chế độ nhận dạng", "CNN");
+  headings.push("Chế độ nhận dạng", "CNN", "Cách quét", "Điểm định vị");
   const records = history.map(entry => csvRow([
     entry.timestamp.toISOString(),
     entry.mode,
@@ -247,7 +258,7 @@ function exportCsv() {
     entry.accepted ? "Có" : "Không",
     ...[entry.left, entry.top, entry.right, entry.bottom].map(value => value.toFixed(5)),
     ...entry.values.map(value => value.toFixed(6)),
-    entry.recognition, entry.model
+    entry.recognition, entry.model, entry.scan, entry.locationScore.toFixed(6)
   ]));
   const blob = new Blob(["\uFEFF", [csvRow(headings), ...records].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -311,9 +322,9 @@ function loadModel() {
         }
         return ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
       }
-      const detector = await load("foreground-160.onnx");
+      const detector = await load("localizer.onnx");
       try {
-        return { detector, classifier: await load("mobilenet-cnn.onnx") };
+        return { detector, classifier: await load("mobilenet-field-v1.onnx") };
       } catch (error) {
         await detector.release();
         throw error;
@@ -647,7 +658,7 @@ async function classify() {
       stopMotion(source);
     }
     motion?.capture(frame);
-    const samples = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target);
+    const samples = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target, detailed);
     if (!isCurrent()) return;
     objects = motion && motion === source.motion ? motion.commit(samples) : samples;
     [frame, resultFrame] = [resultFrame, frame];

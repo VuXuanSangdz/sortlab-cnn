@@ -4,15 +4,15 @@
 
 ## Quy trình
 
-1. Mở camera qua HTTPS hoặc chọn video. Chế độ **Một vật** ưu tiên vật dưới điểm chạm hoặc gần điểm đó nhất. Chế độ **Nhiều vật** xử lý tối đa tám vùng lớn nhất. Mở rộng hoặc thu nhỏ trình xem mà vẫn giữ luồng camera.
-2. CNN [U²-NetP](https://github.com/xuebinqin/U-2-Net) tách vùng nổi bật. Dùng trọng số [ONNX qua rembg](https://github.com/danielgatis/rembg/blob/main/rembg/sessions/u2netp.py) và đổi kích thước đầu vào thành 160 × 160 trong bản dựng. Ảnh RGB chia 255, trừ trung bình (0,485, 0,456, 0,406) và chia độ lệch chuẩn (0,229, 0,224, 0,225).
-3. Lấy mặt nạ ≥ 0,5, gom điểm theo bốn hướng, loại vùng dưới 160 pixel hoặc chiều nhỏ hơn 4 pixel. Thử tách hai phần lớn có cầu nối hẹp bằng phép co hình thái. Cắt khung chữ nhật từ ảnh phân tích ban đầu. Đây là các thao tác hình học, không có bộ phân loại phụ.
+1. Mở camera qua HTTPS hoặc chọn video. Chế độ **Một vật** ưu tiên vật dưới điểm chạm hoặc gần điểm đó nhất. Chế độ **Nhiều vật** xử lý tối đa tám vùng theo điểm định vị và sự đồng thuận giữa các lần quét. Mở rộng hoặc thu nhỏ trình xem mà vẫn giữ luồng camera.
+2. CNN Mobile Object Localizer v1 của Google, [bản ONNX của PINTO](https://github.com/PINTO0309/PINTO_model_zoo/tree/main/151_object_detection_mobile_object_localizer) theo Apache 2.0, quét cùng một khung hình ở 6 vùng chồng lấn. **Quét kỹ** kiểm tra thêm bốn vùng dọc và ngang. Đồ thị 88 phép Conv nhận RGB 192 × 192 và tự chuẩn hóa dữ liệu.
+3. Quy đổi khung về tọa độ ảnh gốc và loại mảnh ở rìa vùng cắt. Gộp các khung có IoU trên 0,48 và tỷ lệ diện tích tối thiểu 0,68. Lấy trung bình tọa độ theo bình phương điểm định vị. Ưu tiên hai khung riêng biệt nếu cùng bao phủ phần lớn một khung lớn. Lọc khung trùng trước khi chọn vùng và cắt ảnh. Không cộng điểm định vị vào điểm phân loại.
 4. CNN [MobileNetV2](https://arxiv.org/abs/1801.04381) xử lý từng ảnh cắt RGB 224 × 224 đã đưa về [−1, 1]. Chọn nhãn theo giá trị Softmax lớn nhất. Bảy nhóm gồm lon kim loại, thủy tinh, hữu cơ, rác khác, giấy, chai nhựa, nhựa khác. Dấu hỏi đánh dấu điểm dưới ngưỡng hiển thị.
 5. Bộ bám chuyển động chỉ dịch chuyển khung giữa các lượt CNN. Vùng, nhãn và điểm của lượt mới không phụ thuộc nhãn cũ, mẫu trên điện thoại hay mô hình phát hiện khác. Nhật ký CSV lưu tọa độ tại thời điểm chụp, phiên bản, nhãn và bảy điểm. **Lưu ảnh mẫu** tải ảnh cắt về máy, không tự thay đổi dự đoán.
 
 Hai CNN dùng trọng số đã huấn luyện trước. Bản gốc lấy trực tiếp điểm từ [iAny Waste v1](https://huggingface.co/sengtha/iany-waste-v1) của iAny (E-KHMER Technology), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Nguồn dữ liệu gồm [TrashNet](https://github.com/garythung/trashnet), Drinking Waste Classification và Waste Classification Data. SortLab bổ sung đầu ra đặc trưng và một nhánh Dense có thể huấn luyện trong đồ thị ONNX. Trọng số gốc được giữ nguyên.
 
-Bản cố định `?base=1` bỏ qua mọi trọng số đồng bộ. Điểm theo từng vật không phải độ chính xác trên tập kiểm tra. Mặt nạ độ nổi bật có thể gộp vật chạm nhau hoặc bỏ sót vật nhỏ. Vật ngoài bảy lớp vẫn có thể được gán một nhãn. Xem [phương pháp kiểm chứng](site/phuong-phap.html).
+**CNN thực địa v1** là đầu phân loại mặc định khi Studio chưa phát hành bản riêng. Mạng dùng lớp Dense đã học trên 223 ảnh của TACO và RealWaste. Xem [cách huấn luyện, thử nghiệm và giới hạn](EVALUATION.md). Đầu phân loại iAny gốc vẫn có ở `?base=1`, cùng dùng CNN định vị mới và bỏ qua mọi trọng số đồng bộ. Điểm theo từng vật không phải độ chính xác trên tập kiểm tra. Vật nhỏ hoặc bị che khuất nhiều vẫn có thể bị bỏ sót. Quét kỹ có thể chậm hơn và tạo thêm khung thừa. Vật ngoài bảy lớp vẫn có thể được gán một nhãn. Xem [phương pháp kiểm chứng](site/phuong-phap.html).
 
 ## Gán nhãn và huấn luyện
 
@@ -22,7 +22,7 @@ Mở [SortLab Studio](https://sortlab-cnn.onrender.com/studio.html) bằng khóa
 2. Với video, di chuyển đến vị trí mong muốn và bấm **Lấy khung hiện tại**. Để gán nhãn nhiều thời điểm, lưu từng khung trước khi lấy khung tiếp theo.
 3. Chọn loại rác rồi kéo từ góc này sang góc đối diện. Có thể vẽ các khung chồng nhau. **Chọn và sửa** cho phép di chuyển, kéo các góc và sửa nhãn. Có thể dùng **Gợi ý bằng AI** rồi chỉnh từng vật. Mỗi khung tối đa 60 vật.
 4. **Lưu nháp** để xem lại trên thiết bị khác. **Duyệt và lưu** để đưa vào tập dữ liệu. Chỉ duyệt khi đã khoanh đủ các vật cần nhận dạng. Nếu có thay đổi đồng thời, tải lại bản mới trước khi chỉnh sửa.
-5. Trong **Huấn luyện và phát hành**, tạo một ứng viên, xem số mẫu và kết quả từng nhóm rồi quyết định phát hành hoặc giữ bản cũ. Có thể khôi phục bản đã phát hành trước đó hoặc về bản gốc.
+5. Trong **Huấn luyện và phát hành**, tạo một ứng viên, xem số mẫu và kết quả từng nhóm rồi quyết định phát hành hoặc giữ bản cũ. Có thể khôi phục bản đã phát hành trước đó hoặc về CNN thực địa v1.
 
 ### Mô hình dùng chung
 
@@ -30,9 +30,9 @@ Khi lưu, trình duyệt trích vector 1.280 chiều và bảy điểm ban đầ
 
 Cần ít nhất hai nhãn và hai tệp độc lập cho từng nhãn. Thuật toán cố gắng dành khoảng 20% số tệp để kiểm tra, bảo đảm mỗi nhãn có ở cả hai tập. Các khung cùng video đi chung một tập. Loại bỏ trùng khớp byte, nhưng cần tránh tải lên nhiều bản sao, ảnh chụp liên tiếp hoặc các đoạn cắt của cùng cảnh. Kho giữ nguyên cách chia đã dùng sau lần huấn luyện đầu tiên cho mỗi tệp. Nếu thiếu tệp độc lập cho một nhãn, hãy thêm nguồn mới. Giới hạn mỗi lần huấn luyện trên máy chủ miễn phí là 4.000 vùng đã duyệt.
 
-Chỉ có thể phát hành khi tỷ lệ dự đoán đúng tăng, log loss giảm, mỗi nhãn được đánh giá có ít nhất một mẫu đúng và số mẫu đúng của từng nhóm không giảm so với bản đang dùng. Việc sửa dữ liệu làm mất hiệu lực của ứng viên chưa phát hành. Thử trên các video độc lập trước khi dùng cho công việc thực tế. Kết quả phân loại trên vùng khoanh chưa đo khả năng phát hiện, độ bám khung hay tốc độ camera. Các nhãn chưa có trong tập kiểm tra chưa được đánh giá.
+Studio so sánh ứng viên với bản đang dùng, mặc định là CNN thực địa v1. Chỉ có thể phát hành khi tỷ lệ dự đoán đúng tăng, log loss giảm, mỗi nhãn được đánh giá có ít nhất một mẫu đúng và số mẫu đúng của từng nhóm không giảm so với bản đang dùng. Việc sửa dữ liệu làm mất hiệu lực của ứng viên chưa phát hành. Thử trên các video độc lập trước khi dùng cho công việc thực tế. Kết quả phân loại trên vùng khoanh chưa đo khả năng phát hiện, độ bám khung hay tốc độ camera. Các nhãn chưa có trong tập kiểm tra chưa được đánh giá.
 
-Thiết bị kiểm tra phiên bản khi mở trang nhận dạng qua HTTPS, khi bắt đầu quét, quay lại trang và sau mỗi hai phút quét. Nếu máy chủ đang khởi động hoặc mất mạng, trang dùng trọng số gần nhất đã lưu hoặc bản gốc. Máy chủ không nhận ảnh hay video từ trang quét. Xóa tệp khỏi Studio không thu hồi các trọng số từng được phát hành. Hãy huấn luyện lại hoặc quay về bản gốc nếu cần.
+Thiết bị kiểm tra phiên bản khi mở trang nhận dạng qua HTTPS, khi bắt đầu quét, quay lại trang và sau mỗi hai phút quét. Nếu máy chủ đang khởi động hoặc mất mạng, trang dùng trọng số gần nhất đã lưu hoặc CNN thực địa v1. Máy chủ không nhận ảnh hay video từ trang quét. Xóa tệp khỏi Studio không thu hồi các trọng số từng được phát hành. Hãy huấn luyện lại hoặc quay về CNN thực địa v1 nếu cần.
 
 ### Hạ tầng và sao lưu
 
@@ -51,7 +51,7 @@ Chỉ khôi phục từ bản sao đáng tin cậy vào một Studio còn trốn
 
 1. Tạo mã phiên trong Studio và mở [notebook SortLab CNN](https://colab.research.google.com/github/VuXuanSangdz/sortlab-cnn/blob/main/notebooks/SortLab_CNN.ipynb). Chọn GPU khi có hoặc dùng CPU. Chạy tất cả và nhập mã phiên vào ô ẩn.
 2. Máy chủ chỉ gửi đặc trưng, điểm và nhãn của tập học. Giữ kín mã phiên và xóa môi trường chạy sau khi dùng. Mã cho phép lấy dữ liệu trong 30 phút và gửi một ma trận ứng viên trong 12 giờ. Có thể thu hồi mã tại Studio.
-3. Studio đánh giá lại bằng tập xác thực giữ trên máy chủ. Chọn **Tải kết quả** để xem và quyết định có phát hành không. Cả hai cách huấn luyện đều chỉ học lớp phân loại, không cập nhật U²-NetP.
+3. Studio đánh giá lại bằng tập xác thực giữ trên máy chủ. Chọn **Tải kết quả** để xem và quyết định có phát hành không. Cả hai cách huấn luyện đều chỉ học lớp phân loại, không cập nhật CNN định vị.
 
 ## Dựng và kiểm thử
 

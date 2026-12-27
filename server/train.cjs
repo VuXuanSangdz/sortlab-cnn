@@ -34,11 +34,17 @@ function partition(rows) {
   return {train, val, splits};
 }
 
+const field = require("../models/field-v1.json");
+function fieldScores(values,feature) {
+  const prior = Array.from(values,v=>Math.max(v,1e-6)**field.logScale);
+  return predict(prior,feature,field.weights);
+}
+
 function evaluate(rows, weights) {
   let loss = 0;
   const total = Array(size).fill(0), correct = Array(size).fill(0);
   for (const {label,values,feature} of rows) {
-    const scores = predict(values, feature, weights);
+    const scores = weights ? predict(values, feature, weights) : fieldScores(values,feature);
     total[label]++;
     correct[label] += Number(scores.indexOf(Math.max(...scores)) === label);
     loss -= Math.log(Math.max(1e-9,scores[label]));
@@ -79,4 +85,4 @@ function assess({train,val,splits},current,model,epochs,source) {
     epochs,source,before,after,safe}};
 }
 if (parentPort) parentPort.postMessage(fit(workerData));
-module.exports = {fit, partition, assess};
+module.exports = {fit, partition, assess, fieldScores};

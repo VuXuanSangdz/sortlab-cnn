@@ -15,12 +15,12 @@ async function main() {
   ort.env.wasm.wasmPaths = { mjs: pathToFileURL(path.join(assets, "ort-wasm-simd-threaded.mjs")).href };
   ort.env.wasm.wasmBinary = fs.readFileSync(path.join(assets, "ort-wasm-simd-threaded.wasm"));
   const graph = name => ort.InferenceSession.create(fs.readFileSync(path.join(assets, name)), { executionProviders: ["wasm"] });
-  const detector = await graph("foreground-160.onnx");
-  const classifier = await graph("mobilenet-cnn.onnx");
+  const detector = await graph("localizer.onnx");
+  const classifier = await graph("mobilenet-field-v1.onnx");
   try {
     const vision = vm.runInNewContext(fs.readFileSync("site/vision.js", "utf8") +
       "\n" + fs.readFileSync("site/tracking.js", "utf8") +
-      "\n;({detectObjects, materials, selectBoxes, cnnInputs, regionsFromMask, materialTensor})",
+      "\n;({detectObjects, materials, selectBoxes, cnnInputs, combineViews, remap, decodeProposals, materialTensor, boxIoU})",
       { ort, Float32Array });
     assert.equal(new Set(vision.materials.map(material => material.color)).size, 7);
     const scene = createCanvas(1024, 384);
@@ -50,7 +50,9 @@ async function main() {
       const feat = Array.from(raw, x=>x/norm);
       const expected = head.predict(output[classifier.outputNames[0]].data, feat, w);
       assert.ok(expected.every((p,i)=>Math.abs(p-adapted.sortlab_prob.data[i])<1e-5));
-      assert.deepEqual(Array.from(obj.values), Array.from(output[classifier.outputNames[0]].data));
+      assert.deepEqual(Array.from(obj.values), Array.from(output.field_prob.data));
+      const field=require("../server/train.cjs").fieldScores(output[classifier.outputNames[0]].data,feat);
+      assert.ok(field.every((p,i)=>Math.abs(p-obj.values[i])<1e-5));
       assert.equal(obj.score, Math.max(...obj.values));
       assert.equal(obj.index, obj.values.indexOf(obj.score));
       assert.ok(obj.left >= 0 && obj.right <= 1 && obj.top >= 0 && obj.bottom <= 1);
@@ -80,20 +82,47 @@ async function main() {
     assert.equal(calls, 2, "Only the chosen region should be classified on each single-object pass");
     console.log("Single-object selection and one CNN classification per frame verified.");
 
-    const mask = { dims: [1,1,160,160], data: new Float32Array(160 * 160) };
-    mask.data.fill(0.49);
-    assert.equal(vision.regionsFromMask(mask).length, 0);
-    for (let y = 0; y < 32; y++) {
-      mask.data.fill(0.91, y*160, y*160+16);
-      mask.data.fill(0.84, y*160+17, y*160+35);
+    const box=(left,right,confidence,view=0)=>({left,top:.1,right,bottom:.8,
+      area:(right-left)*.7,confidence,view});
+    const pair=vision.combineViews([box(.08,.92,.91),box(.08,.51,.58),
+      box(.46,.92,.41),box(.47,.91,.45,1)]);
+    assert.equal(pair.length,2,"Remove parent and fuse duplicates, preserve overlap");
+    assert.ok(pair.every(b=>b.area<.36));
+    assert.equal(vision.combineViews([box(.1,.6,.8),box(.15,.44,.29)]).length,1);
+    assert.equal(vision.combineViews([box(.1,.2,.14)]).length,0);
+    assert.equal(vision.remap(box(0,.5,.8),[.35,0,.65,.65],2),null,
+      "Ignore fragments at artificial tile boundaries");
+    assert.ok(vision.remap(box(0,.5,.8),[0,0,1,1],0));
+    assert.throws(()=>vision.decodeProposals(detector,{},0));
+    const joined=createCanvas(640,480), ctx2=joined.getContext("2d");
+    const cropContext=createCanvas(224,224).getContext("2d");
+    const ctx3=createCanvas(192,192).getContext("2d");
+    const scan=(detailed=false)=>vision.detectObjects({detector,classifier},joined,ctx3,cropContext,()=>true,null,detailed);
+    for (const gap of [10,0,-50]) {
+      ctx2.fillStyle="#aaa";
+      ctx2.fillRect(0,0,640,480);
+      const x=96-gap/2,y=320+gap/2;
+      ctx2.drawImage(metal,0,0,330,296,x,134,224,182);
+      ctx2.drawImage(plastic,76,74,382,237,y,164,224,182);
+      const truth=[[x,134],[y,164]].map(([l,t])=>({left:l/640,right:(l+224)/640,
+        top:t/480,bottom:(t+182)/480,area:224*182/(640*480)}));
+      for (const detailed of [false,true]){
+        const found=await scan(detailed);
+        assert.equal(found.length,2,JSON.stringify({gap,detailed,found}));
+        found.forEach((b,i)=>{
+          assert.ok(vision.boxIoU(b,truth[i])>=.5);
+          assert.equal(b.detailed,detailed);
+          assert.ok(b.locationScore>0 && b.locationScore<=1);
+        });
+      }
     }
-    mask.data[159] = 1;
-    assert.equal(vision.regionsFromMask(mask).length, 2, "Keep separate components, suppress isolated pixels");
-    mask.data.fill(0);
-    for (let y=20; y<75; y++) mask.data.fill(1,y*160+15,y*160+70);
-    for (let y=65; y<120; y++) mask.data.fill(1,y*160+60,y*160+115);
-    assert.equal(vision.regionsFromMask(mask).length,2,"Separate two lobes joined by a narrow bridge");
-    assert.throws(() => vision.regionsFromMask({dims:[1,7],data:[]}));
+    let slices=0;
+    const interrupted={inputNames:detector.inputNames,outputNames:detector.outputNames,
+      run(input){slices++;return detector.run(input);}};
+    const stale=await vision.detectObjects({detector:interrupted,classifier},joined,ctx3,cropContext,()=>slices<2,null,true);
+    assert.equal(stale.length,0);
+    assert.equal(slices,2,"Stop scanning tiles on a stale frame");
+    console.log("Nearby, touching and partially overlapping crops, deduplication and cancellation verified.");
   } finally {
     await classifier.release();
     await detector.release();

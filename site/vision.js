@@ -10,106 +10,133 @@ const materials = [
   { name: "Nhựa khác", color: "#ff657d" }
 ];
 
-// U²-NetP produces one foreground probability per pixel, no material labels.
-function foregroundTensor(context, frame) {
-  const size = 160, plane = size * size;
-  if (context.canvas.width !== size || context.canvas.height !== size) {
-    context.canvas.width = context.canvas.height = size;
+// Google Mobile Object Localizer (MobileNetV2). The ONNX graph scales
+// RGB samples internally. Feed it raw pixel levels in NCHW order.
+const searchViews = [
+  [0,0,1,1], [.17,.17,.66,.66],
+  [0,0,.65,.65], [.35,0,.65,.65], [0,.35,.65,.65], [.35,.35,.65,.65],
+  [0,0,.62,1], [.38,0,.62,1], [0,0,1,.62], [0,.38,1,.62]
+];
+
+function localizerTensor(context,frame,[x,y,w,h]) {
+  const n=192, plane=n*n;
+  if (context.canvas.width!==n || context.canvas.height!==n) context.canvas.width=context.canvas.height=n;
+  context.drawImage(frame,x*frame.width,y*frame.height,w*frame.width,h*frame.height,0,0,n,n);
+  const input=context.getImageData(0,0,n,n).data, colors=new Float32Array(3*plane);
+  for(let i=0;i<plane;i++) {
+    colors[i]=input[4*i];
+    colors[i+plane]=input[4*i+1];
+    colors[i+2*plane]=input[4*i+2];
   }
-  context.drawImage(frame, 0, 0, size, size);
-  const rgba = context.getImageData(0, 0, size, size).data;
-  const rgb = new Float32Array(3 * plane);
-  for (let i = 0; i < plane; i++) {
-    rgb[i] = (rgba[i * 4] / 255 - 0.485) / 0.229;
-    rgb[plane + i] = (rgba[i * 4 + 1] / 255 - 0.456) / 0.224;
-    rgb[2 * plane + i] = (rgba[i * 4 + 2] / 255 - 0.406) / 0.225;
-  }
-  return new ort.Tensor("float32", rgb, [1, 3, size, size]);
+  return new ort.Tensor("float32",colors,[1,3,n,n]);
 }
 
-// A narrow bridge in a CNN mask can connect two large objects. Find two
-// sizeable inner components after square erosion and restore their margins.
-// Use only the mask geometry, never class scores or earlier frames.
-function splitBridge(points, count, left, top, w, h, stride) {
-  const r = Math.floor(Math.min(w,h)*0.11);
-  if (r < 3 || count < 800 || count > 0.82*w*h) return null;
-  const pitch = w + 1;
-  const integral = new Int32Array(pitch*(h+1));
-  for (let j=0; j<count; j++) {
-    const i=points[j];
-    integral[(Math.floor(i/stride)-top+1)*pitch + i%stride-left+1]=1;
-  }
-  for (let y=1; y<=h; y++) for (let x=1; x<=w; x++) {
-    const i=y*pitch+x;
-    integral[i]+=integral[i-1]+integral[i-pitch]-integral[i-pitch-1];
-  }
-  const inside = new Uint8Array(pitch*(h+1)), diameter=2*r+1;
-  for (let y=r; y<h-r; y++) for (let x=r; x<w-r; x++) {
-    const i=(y-r)*pitch+x-r, j=i+diameter*pitch;
-    if (integral[j+diameter]-integral[j]-integral[i+diameter]+integral[i]===diameter*diameter)
-      inside[y*pitch+x]=1;
-  }
-  const parts=[];
-  for (let start=0; start<inside.length; start++) {
-    if (!inside[start]) continue;
-    let n=0, x0=w, x1=0, y0=h, y1=0;
-    const visit=i=>{if(inside[i]){inside[i]=0;points[n++]=i;}};
-    visit(start);
-    for (let j=0; j<n; j++) {
-      const i=points[j], x=i%pitch, y=Math.floor(i/pitch);
-      x0=Math.min(x0,x); x1=Math.max(x1,x+1);
-      y0=Math.min(y0,y); y1=Math.max(y1,y+1);
-      visit(i-1); visit(i+1); visit(i-pitch); visit(i+pitch);
-    }
-    if (n < count*0.045) continue;
-    parts.push([left+x0-r,top+y0-r,left+x1+r,top+y1+r,n]);
-  }
-  if (parts.length !== 2) return null;
-  const [a,b]=parts;
-  const overlap=Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*
-    Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
-  if (parts.some(p=>overlap>0.2*(p[2]-p[0])*(p[3]-p[1]))) return null;
-  return parts;
+// A crop that ends at an artificial edge can show part of a larger
+// object. Only the original image boundaries allow truncated objects.
+function remap(box, [x,y,w,h], view, edge=.03) {
+  const {left,top,right,bottom,confidence}=box;
+  if (confidence<0.155 || (x>0&&left<edge) || (y>0&&top<edge) ||
+      (x+w<.999 && right>1-edge) || (y+h<.999 && bottom>1-edge)) return null;
+  const area=(right-left)*(bottom-top)*w*h;
+  if (area<0.003 || (view && area>.76*w*h)) return null;
+  return {left:x+left*w,top:y+top*h,right:x+right*w,bottom:y+bottom*h,confidence,view,area};
 }
 
-// Threshold the CNN mask directly. Do not stretch a nearly blank mask to 100%.
-function regionsFromMask({dims, data}) {
-  if (dims.join() !== "1,1,160,160" || data.length !== 160 * 160) {
-    throw Error("Sai kích thước mặt nạ CNN.");
+function decodeProposals(localizer, output, index) {
+  const [boxes,,scores,count]=localizer.outputNames.map(name=>output[name]?.data);
+  if (count?.length!==1 || !Number.isInteger(count[0]) || count[0]<0 ||
+      scores?.length!==100 || boxes?.length!==400 || count[0]>100) {
+    throw Error("Đầu ra của CNN định vị không hợp lệ.");
   }
-  const size = 160;
-  const mask = new Uint8Array(data.length);
-  const queue = new Int32Array(data.length);
-  for (let i = 0; i < data.length; i++) mask[i] = data[i] >= 0.5;
-  const regions = [];
-  for (let start = 0; start < mask.length; start++) {
-    if (!mask[start]) continue;
-    let x0 = size, y0 = size, x1 = 0, y1 = 0, count = 0;
-    function visit(i) {
-      if (!mask[i]) return;
-      mask[i] = 0;
-      queue[count++] = i;
+  const items=[];
+  for (let i=0;i<count[0] && items.length<16;i++) {
+    const confidence=scores[i];
+    if (!Number.isFinite(confidence) || confidence<.155 || confidence>1) continue;
+    const bounds=boxes.subarray(i*4,i*4+4);
+    if (!bounds.every(Number.isFinite)) continue;
+    const [top,left,bottom,right]=bounds.map(v=>Math.min(1,Math.max(0,v)));
+    if (right-left<.03 || bottom-top<.03) continue;
+    const box=remap({left,top,right,bottom,confidence},searchViews[index],index);
+    if (box) items.push(box);
+  }
+  return items;
+}
+
+function overlap(a,b) {
+  return Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left)) *
+         Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+}
+function boxIoU(a,b) {
+  const inter=overlap(a,b);
+  return inter/(a.area+b.area-inter);
+}
+function combineViews(proposals, threshold=0.32, tileThreshold=0.42, support=0.20) {
+  // Associate proposals for one object, allowing only one prediction per view.
+  const groups=[];
+  for (const p of proposals.sort((a,b)=>b.confidence-a.confidence)){
+    let best=null, affinity=0.48;
+    for (const group of groups){
+      // A tight child can have high IoU with a larger parent enclosing
+      // several objects. Compare scales before fusing positions.
+      const area=group[0].area;
+      if (Math.min(area,p.area) < .68*Math.max(area,p.area)) continue;
+      const value=boxIoU(group[0],p);
+      if (value>affinity){best=group;affinity=value;}
     }
-    visit(start);
-    for (let j = 0; j < count; j++) {
-      const i = queue[j], x = i % size, y = Math.floor(i / size);
-      x0 = Math.min(x0, x);
-      x1 = Math.max(x1, x + 1);
-      y0 = Math.min(y0, y);
-      y1 = Math.max(y1, y + 1);
-      if (x) visit(i - 1);
-      if (x + 1 < size) visit(i + 1);
-      if (y) visit(i - size);
-      if (y + 1 < size) visit(i + size);
-    }
-    if (count < 160 || x1 - x0 < 4 || y1 - y0 < 4) continue;
-    const parts = splitBridge(queue,count,x0,y0,x1-x0,y1-y0,size);
-    for (const [x,y,u,v,n] of parts || [[x0,y0,x1,y1,count]]) {
-      const left = x/size, top = y/size, right = u/size, bottom = v/size;
-      regions.push({ left, top, right, bottom, area: (right-left)*(bottom-top), count:n });
+    if (!best) groups.push([p]);
+    else if (!best.some(item=>item.view===p.view)) best.push(p);
+  }
+  const candidates=[];
+  for (const group of groups) {
+    const top=group[0], full=group.some(p=>p.view===0);
+    const high=top.confidence, second=group[1]?.confidence||0;
+    const rank=high + 0.25*second;
+    const strong = high>=(full?threshold:tileThreshold) || second>=support;
+    if (!strong && (!full || high < .18)) continue;
+    const box={...top,rank,strong};
+    const sum=group.reduce((s,p)=>s+p.confidence**2,0);
+    for(const k of ["left","top","right","bottom"])
+      box[k]=Math.min(1,group.reduce((s,p)=>s+p.confidence**2*p[k],0)/sum);
+    box.area=(box.right-box.left)*(box.bottom-box.top);
+    candidates.push(box);
+  }
+  // A high confidence region may span two touching objects. Only replace
+  // it if both children are sufficiently distinct and occupy the parent.
+  for(const obj of candidates) {
+    if (!obj.strong) continue;
+    const children=candidates.filter(c=>c!==obj && c.area<obj.area*.8 && c.area>obj.area*.16 &&
+      overlap(c,obj)>.72*c.area);
+    for(const a of children) for(const b of children){
+      if (a===b) continue;
+      const shared=overlap(a,b);
+      if(shared > .45*Math.min(a.area,b.area) || a.area+b.area-shared<.64*obj.area ||
+         Math.max(a.rank,b.rank)<.265) continue;
+      obj.merged=true;
+      a.part=b.part=true;
     }
   }
-  return regions.sort((a, b) => b.count - a.count);
+  const kept=[];
+  for(const obj of candidates.sort((a,b)=>b.rank-a.rank)) {
+    if(obj.merged || !(obj.strong || obj.part)) continue;
+    if(kept.some(a=>boxIoU(a,obj)>.4 || overlap(a,obj)>.72*Math.min(a.area,obj.area))) continue;
+    kept.push(obj);
+  }
+  return kept;
+}
+
+// One fixed snapshot for all views. Cancel the remaining work when the
+// user seeks, switches mode or changes the source. Never queue frames.
+async function locateRegions(detector, context, frame, isCurrent, detailed) {
+  const proposals=[];
+  const passes = detailed ? searchViews.length : 6;
+  for (let index=0; index<passes; index++) {
+    const view = searchViews[index];
+    if (!isCurrent()) return [];
+    const input=localizerTensor(context,frame,view);
+    const output=await detector.run({[detector.inputNames[0]]:input});
+    proposals.push(...decodeProposals(detector,output,index));
+  }
+  return combineViews(proposals);
 }
 
 function materialTensor(context, frame, box) {
@@ -151,16 +178,13 @@ function cnnInputs(classifier, crop, weights = null) {
 }
 
 // Only the seven-way Softmax of the classification CNN determines the label.
-async function detectObjects({detector, classifier}, frame, detectorContext, materialContext, isCurrent, target = null) {
+async function detectObjects({detector, classifier}, frame, detectorContext, materialContext, isCurrent, target = null, detailed = false) {
   const shared = typeof SortCloud === "undefined" ? null : SortCloud;
   const version = shared?.version || 0;
   const weights = shared?.weights;
-  const prob = weights ? "sortlab_prob" : classifier.outputNames[0];
-  const input = foregroundTensor(detectorContext, frame);
-  const name = detector.outputNames[0];
-  const output = await detector.run({ [detector.inputNames[0]]: input }, [name]);
+  const prob = weights ? "sortlab_prob" : shared?.fixed ? classifier.outputNames[0] : "field_prob";
+  const boxes = await locateRegions(detector, detectorContext, frame, isCurrent, detailed);
   if (!isCurrent()) return [];
-  const boxes = regionsFromMask(output[name]);
   const objects = [];
   const selected = selectBoxes(boxes, target, frame).slice(0, 8);
   for (const box of selected) {
@@ -171,7 +195,9 @@ async function detectObjects({detector, classifier}, frame, detectorContext, mat
     if (values.length !== materials.length || values.some(v => !Number.isFinite(v) || v < 0 || v > 1) ||
         Math.abs(values.reduce((a,b) => a+b, 0) - 1) > 0.001) throw Error("Sai điểm phân loại CNN.");
     const score = Math.max(...values);
-    objects.push({ ...box, version, values, score, index: values.indexOf(score) });
+    const {left,top,right,bottom,area,confidence} = box;
+    objects.push({left,top,right,bottom,area,locationScore:confidence,
+      detailed,version,values,score,index:values.indexOf(score)});
   }
   return isCurrent() ? objects.sort((a, b) => a.left - b.left) : [];
 }

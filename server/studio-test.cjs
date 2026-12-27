@@ -100,8 +100,9 @@ async function main(){
         await page.click("#objects .danger");await page.click("#objects .danger");
       }
       const metal=await page.evaluate(()=>file.name.includes("metal"));
-      // Local fixtures only. This exercises the pipeline, not an accuracy test.
-      await box(.05,.06,.95,.94,metal?0:5);
+      // Map both bottle photos to a custom plastic group in this in-memory
+      // test so the new CNN has a correction to learn before release.
+      await box(.05,.06,.95,.94,metal?0:6);
       await page.click("#accept");await idle();
     }
     await page.click("#train-tab");await page.click("#train");await idle();
@@ -121,8 +122,11 @@ async function main(){
     const headers={Authorization:"Bearer "+code,"Content-Type":"application/json"};
     const training=await (await fetch(base+"/v1/colab/features",{headers})).json();
     assert.equal(training.train.length,2);
+    // Force an incorrect third label. All-zero weights now reproduce
+    // iAny, which can outperform the field head on a clean background.
+    const badWeights=Array.from({length:8960},(_,i)=>Math.floor(i/1280)===3?5:-5);
     const upload=await fetch(base+"/v1/colab/head",{method:"POST",headers,
-      body:JSON.stringify({schema:training.schema,weights:Array(8960).fill(0)})});
+      body:JSON.stringify({schema:training.schema,weights:badWeights})});
     assert.equal(upload.status,200);
     await page.click("#refresh-head"); await idle();
     const metrics=await page.evaluate(()=>catalog.models[0].metrics);

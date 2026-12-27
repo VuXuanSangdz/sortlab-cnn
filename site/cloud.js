@@ -14,7 +14,7 @@ const SortCloud = (() => {
   function render(offline=false) {
     const el=document.getElementById("shared-model");
     if (el && fixed) {el.textContent="Bản gốc cố định"; return;}
-    if (el) el.textContent=(current?.version ? "Mô hình chung v"+current.version : "Mô hình gốc") +
+    if (el) el.textContent=(current?.version ? "Mô hình chung v"+current.version : "CNN thực địa v1") +
       (offline ? " · Chưa đồng bộ" : "");
   }
   try {
@@ -38,5 +38,5 @@ const SortCloud = (() => {
     } catch {render(true);}
     finally {clearTimeout(timeout); loading=false;}
   }
-  return {sync, get weights(){return current?.weights;}, get version(){return current?.version||0;}};
+  return {sync, fixed, get weights(){return current?.weights;}, get version(){return current?.version||0;}};
 })();

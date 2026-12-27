@@ -39,7 +39,22 @@ const bounded = op("Clip",[dense,"lower","upper"],"sortlab_bounded");
 const base = op("Log",[op("Max",[softmax,"eps"],"sortlab_safe_p")],"sortlab_base");
 op("Softmax",[op("Add",[base,bounded],"sortlab_logits")],"sortlab_prob");
 graph.output.push(tensorInfo(features,[1,1280]), tensorInfo("sortlab_prob",[1,7]));
-const foreground = onnx.ModelProto.decode(fs.readFileSync(process.argv[4]));
+// A second, frozen CNN head calibrated with public outdoor and household
+// waste crops. Preserve both the original output and the private Studio head.
+const field = require("../models/field-v1.json");
+if (!require("../site/head.js").valid(field.weights) || field.logScale !== .12)
+  throw Error("Invalid field weights");
+graph.initializer.push(
+  onnx.TensorProto.create({name:"field_scale",dataType:1,dims:[],floatData:[field.logScale]}),
+  onnx.TensorProto.create({name:"field_dense",dataType:1,dims:[7,1280],floatData:field.weights})
+);
+const kernel = op("Transpose",["field_dense"],"field_kernel");
+const delta = op("MatMul",[normalized,kernel],"field_delta");
+const correction = op("Clip",[delta,"lower","upper"],"field_correction");
+const prior = op("Mul",[base,"field_scale"],"field_prior");
+op("Softmax",[op("Add",[prior,correction],"field_logits")],"field_prob");
+graph.output.push(tensorInfo("field_prob",[1,7]));
+const localizer = onnx.ModelProto.decode(fs.readFileSync(process.argv[4]));
 function checkCNN(g, allowed, count) {
   const nodes = g.node;
   if (nodes.some(n => n.domain && n.domain !== "ai.onnx" || !allowed.includes(n.opType)) ||
@@ -47,13 +62,10 @@ function checkCNN(g, allowed, count) {
   console.log(count, "Conv nodes", [...new Set(nodes.map(n => n.opType))].join(", "));
 }
 checkCNN(graph, "Transpose Conv Clip Mul Add Pad GlobalAveragePool Squeeze MatMul Softmax Flatten ReduceL2 Div Max Log".split(" "), 52);
-checkCNN(foreground.graph, "Conv Relu MaxPool Concat Shape Constant Gather Unsqueeze Slice Cast Resize Add Sigmoid".split(" "), 119);
+checkCNN(localizer.graph, ("Mul Sub Conv Clip Add Relu Reshape Transpose Concat Sigmoid Slice Squeeze " +
+  "ReduceMax Unsqueeze Exp NonMaxSuppression Shape Cast ReduceSum Pad Gather ArgMax").split(" "), 88);
+const shape = tensor => tensor.type.tensorType.shape.dim.map(d=>Number(d.dimValue)).join();
+if (shape(localizer.graph.input[0]) !== "1,3,192,192" ||
+    localizer.graph.output.map(shape).join(";") !== "1,100,4;1,100;1,100;1")
+  throw Error("Unexpected localizer layout");
 fs.writeFileSync(process.argv[3], onnx.ModelProto.encode(model).finish());
-
-// Reuse the fully convolutional weights at 160² to lower mobile WASM work.
-// U²-NetP derives internal resize targets from its feature shapes.
-for (const io of [...foreground.graph.input,...foreground.graph.output]) {
-  for (const dim of io.type.tensorType.shape.dim.slice(-2)) dim.dimValue=160;
-}
-foreground.graph.output.splice(1);
-fs.writeFileSync(process.argv[5],onnx.ModelProto.encode(foreground).finish());
