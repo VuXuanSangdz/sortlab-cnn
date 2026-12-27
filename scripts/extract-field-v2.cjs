@@ -17,7 +17,7 @@ async function main() {
   const graph = name => ort.InferenceSession.create(fs.readFileSync(path.join(assets, name)), { executionProviders: ["wasm"] });
 
 
-  const classifier=await graph(process.argv[6] || "mobilenet-field-v2.onnx");
+  const classifier=await graph(process.argv[6] || "mobilenet-field-v3.onnx");
   const detector=await graph("localizer.onnx");
   const {materialTensor,cnnInputs,locateRegions,overlap,boxIoU}=vm.runInNewContext(
     fs.readFileSync('site/vision.js','utf8')+'\n;({materialTensor,cnnInputs,locateRegions,overlap,boxIoU})',{ort,Float32Array});

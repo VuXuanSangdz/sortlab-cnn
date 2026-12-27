@@ -27,6 +27,7 @@ printf '%s  dist/assets/localizer.onnx\n' '4f6f761beb78e4c2aac0033e4792564cf4d2e
 curl --fail --location --silent --show-error --retry 3 --connect-timeout 15 --max-time 90 \
   https://raw.githubusercontent.com/PINTO0309/PINTO_model_zoo/9b0752229962d3ad2d8c497cdb951419654f0503/151_object_detection_mobile_object_localizer/LICENSE -o dist/assets/localizer-license.txt
 npm install --prefix "$model_tools" --no-save --no-audit --no-fund --loglevel=error onnx-proto@8.0.1
-NODE_PATH="$model_tools/node_modules" node scripts/expose-features.cjs dist/assets/model.onnx dist/assets/mobilenet-field-v2.onnx dist/assets/localizer.onnx
+NODE_PATH="$model_tools/node_modules" node scripts/expose-features.cjs dist/assets/model.onnx dist/assets/mobilenet-field-v3.onnx dist/assets/localizer.onnx
+NODE_PATH="$model_tools/node_modules" node scripts/localizer-v3.cjs dist/assets/localizer.onnx dist/assets/v3-localizer.onnx
 rm -f dist/assets/model.onnx
 bash scripts/check-detection.sh

@@ -194,8 +194,8 @@ function matchMotion(track, image) {
   moveBox(track);
 }
 
-// Only move display coordinates between CNN passes. Nothing from this
-// tracker is fed into either CNN, and no past labels compete with new ones.
+// Coordinates can support a new camera proposal. The CNNs only receive
+// the current pixels. Never use a past label or redisplay a missing box.
 class MotionTracker {
   constructor() {
     this.context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -223,13 +223,26 @@ class MotionTracker {
     for (const track of this.tracks) matchMotion(track, image);
   }
 
-  commit(samples) {
+  confirmedPositions() {
+    return this.positions.filter(p=>!p.track.unconfirmed)
+      .map(({left,top,right,bottom})=>({left,top,right,bottom}));
+  }
+  commit(samples, liveCamera=false) {
     this.tracks = samples.map(sample => {
       const track = {
         box: { ...sample, capture: sample }, origin: sample,
         template: makeTemplate(this.reference, sample, samples), dx: 0, dy: 0, zoom: 0, misses: 0
       };
       const width = sample.right-sample.left, height = sample.bottom-sample.top;
+      // A weak camera proposal must recur in the next inference.
+      // Compare motion-compensated capture positions, never past labels.
+      if (liveCamera && sample.confirm) {
+        track.unconfirmed = !this.positions.some(p=>{
+          const intersection=overlap(p,sample);
+          const union=sample.area+(p.right-p.left)*(p.bottom-p.top)-intersection;
+          return intersection>.35*union;
+        });
+      }
       const same = this.positions.filter(p => !p.track.misses &&
         Math.max(Math.abs(sample.left-p.left),Math.abs(sample.right-p.right)) < width*0.15 &&
         Math.max(Math.abs(sample.top-p.top),Math.abs(sample.bottom-p.bottom)) < height*0.15);
@@ -251,6 +264,6 @@ class MotionTracker {
     return this.visible();
   }
   visible() {
-    return this.tracks.filter(t => t.misses < 3 && t.box.area > 0).map(t => t.box);
+    return this.tracks.filter(t => !t.unconfirmed && t.misses < 3 && t.box.area > 0).map(t => t.box);
   }
 }

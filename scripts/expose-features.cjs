@@ -56,6 +56,17 @@ const correction = op("Clip",[delta,"lower","upper"],"field_correction");
 const prior = op("Mul",[base,"field_scale"],"field_prior");
 op("Softmax",[op("Add",[prior,correction],"field_logits")],"field_prob");
 graph.output.push(tensorInfo("field_prob",[1,7]));
+// Keep the v2 output for single-object and close-up scans. Use this
+// occlusion-trained head only for the smaller multi-object proposals.
+const scene = require("../models/field-v3.json");
+if (!require("../site/head.js").valid(scene.weights)) throw Error("Invalid scene weights");
+graph.initializer.push(onnx.TensorProto.create({name:"scene_dense",dataType:1,
+  dims:[7,1280],floatData:scene.weights}));
+const sceneMatrix=op("Transpose",["scene_dense"],"scene_kernel");
+const sceneLogits=op("MatMul",[normalized,sceneMatrix],"scene_delta");
+const sceneClip=op("Clip",[sceneLogits,"lower","upper"],"scene_correction");
+op("Softmax",[op("Add",[prior,sceneClip],"scene_logits")],"scene_prob");
+graph.output.push(tensorInfo("scene_prob",[1,7]));
 // A binary head rejects background crops without another pass of the backbone.
 graph.initializer.push(
   onnx.TensorProto.create({name:"quality_kernel",dataType:1,dims:[1280,1],floatData:field.quality.slice(0,-1)}),

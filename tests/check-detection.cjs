@@ -15,8 +15,8 @@ async function main() {
   ort.env.wasm.wasmPaths = { mjs: pathToFileURL(path.join(assets, "ort-wasm-simd-threaded.mjs")).href };
   ort.env.wasm.wasmBinary = fs.readFileSync(path.join(assets, "ort-wasm-simd-threaded.wasm"));
   const graph = name => ort.InferenceSession.create(fs.readFileSync(path.join(assets, name)), { executionProviders: ["wasm"] });
-  const detector = await graph("localizer.onnx");
-  const classifier = await graph("mobilenet-field-v2.onnx");
+  const detector = await graph("v3-localizer.onnx");
+  const classifier = await graph("mobilenet-field-v3.onnx");
   try {
     const vision = vm.runInNewContext(fs.readFileSync("site/vision.js", "utf8") +
       "\n" + fs.readFileSync("site/tracking.js", "utf8") +
@@ -25,10 +25,13 @@ async function main() {
     assert.equal(new Set(vision.materials.map(material => material.color)).size, 7);
     assert.throws(()=>vision.keepRegion(NaN));
     assert.throws(()=>vision.keepRegion(undefined));
-    assert.equal(vision.keepRegion(0,.99,1),false);
-    assert.equal(vision.keepRegion(1,.5,.7),true);
-    assert.equal(vision.keepRegion(.5,.25,.25),false);
-    assert.equal(vision.keepRegion(.8,.25,.6),true);
+    assert.throws(()=>vision.keepRegion(.7,.5,.8,NaN));
+    assert.equal(vision.keepRegion(0,.99,1,.2),false);
+    assert.equal(vision.keepRegion(1,.5,.7,.7),true);
+    assert.equal(vision.keepRegion(.5,.25,.25,.25),false);
+    assert.equal(vision.keepRegion(.8,.25,.6,.8),true);
+    assert.equal(vision.keepRegion(.60,.40,.45,null),false);
+    assert.equal(vision.keepRegion(.60,.40,.45,null,.20,false,true),true);
     const scene = createCanvas(1024, 384);
     const ctx = scene.getContext("2d");
     const metal = await loadImage(path.join(tmp, "metal.jpg"));
@@ -63,6 +66,12 @@ async function main() {
       assert.deepEqual(Array.from(obj.values), Array.from(output.field_prob.data));
       const field=require("../server/train.cjs").fieldScores(output[classifier.outputNames[0]].data,feat);
       assert.ok(field.every((p,i)=>Math.abs(p-obj.values[i])<1e-5));
+      const v3=require("../models/field-v3.json");
+      const scale=require("../models/field-v2.json").logScale;
+      const prior=Array.from(output.output_0.data,p=>Math.max(1e-6,p)**scale);
+      const sceneExpected=head.predict(prior,feat,v3.weights);
+      assert.ok(sceneExpected.every((p,i)=>Math.abs(p-output.scene_prob.data[i])<1e-5));
+      assert.equal(obj.unresolved,obj.score<.35);
       assert.equal(obj.score, Math.max(...obj.values));
       assert.equal(obj.index, obj.values.indexOf(obj.score));
       assert.ok(obj.left >= 0 && obj.right <= 1 && obj.top >= 0 && obj.bottom <= 1);
@@ -105,6 +114,31 @@ async function main() {
       "Ignore fragments at artificial tile boundaries");
     assert.ok(vision.remap(box(0,.5,.8),[0,0,1,1],0));
     assert.throws(()=>vision.decodeProposals(detector,{},0));
+    // A single small proposal should use the new branch, one map and six views.
+    const fakeOutput={};
+    const buffers=[new Float32Array(400),new Float32Array(100),new Float32Array(100),new Float32Array([1])];
+    buffers[0].set([.1,.1,.3,.3]);
+    buffers[2][0]=.7;
+    detector.outputNames.slice(0,4).forEach((name,i)=>{fakeOutput[name]={data:buffers[i]};});
+    assert.throws(()=>vision.decodeProposals(detector,fakeOutput,0,true));
+    fakeOutput.region_logits={data:new Float32Array(144).fill(2)};
+    const candidates=vision.decodeProposals(detector,fakeOutput,0,true);
+    assert.equal(candidates.length,1);
+    assert.ok(Math.abs(candidates[0].region-1/(1+Math.exp(-2)))<1e-6);
+    let passes=0;
+    const tinyDetector={inputNames:detector.inputNames,outputNames:detector.outputNames,
+      run:async()=>{buffers[3][0]=Number(passes++===0);return fakeOutput;}};
+    const headNames=[];
+    const fakeClassifier={inputNames:classifier.inputNames,outputNames:classifier.outputNames,
+      run:async(_,names)=>{headNames.push(...names);return {
+        field_quality:{data:[.92]},scene_prob:{data:[.8,.1,.02,.02,.02,.02,.02]}
+      };}};
+    const rescue=await vision.detectObjects({detector:tinyDetector,classifier:fakeClassifier},scene,
+      createCanvas(1,1).getContext("2d"),createCanvas(224,224).getContext("2d"),()=>true);
+    assert.equal(passes,6);
+    assert.deepEqual(headNames,["scene_prob","field_quality"]);
+    assert.equal(rescue.length,1);
+    assert.ok(rescue[0].region>.8);
     const joined=createCanvas(640,480), ctx2=joined.getContext("2d");
     const cropContext=createCanvas(224,224).getContext("2d");
     const ctx3=createCanvas(192,192).getContext("2d");

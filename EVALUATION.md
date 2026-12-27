@@ -1,5 +1,50 @@
 # Tách vật và phân loại rác bằng CNN
 
+## CNN thực địa v3
+
+[Phiên bản v2](https://github.com/VuXuanSangdz/sortlab-cnn/tree/6759416d81b0026804056d6b7acc15f604beefdf) và v3 dùng cùng ảnh, cùng cách ghép một-một theo IoU giảm dần và cùng ngưỡng 0,5. [Số liệu từng ảnh](tests/crowded.csv) phân biệt nhãn gốc có điểm Softmax cao nhất với tên được hiển thị. “Chưa rõ” được tính riêng, không được tính là đúng. Khung chưa ghép có thể là khung thừa, khung sai vị trí hoặc vật không thuộc phạm vi chấm.
+
+| Tập ảnh và cách quét | Bỏ sót | Đúng vị trí và nhãn gốc | Nhãn gốc sai | Tên đúng / sai / chưa rõ trên khung khớp | Khung chưa ghép |
+|---|---:|---:|---:|---:|---:|
+| 101 ảnh, v2 tiêu chuẩn | 148 | 71 | 37 | 71 / 37 / 0 | 72 |
+| 101 ảnh, v3 tiêu chuẩn | 138 | 76 | 42 | 72 / 36 / 10 | 72 |
+| 101 ảnh, v2 quét kỹ | 136 | 74 | 46 | 74 / 46 / 0 | 94 |
+| 101 ảnh, v3 quét kỹ | 134 | 78 | 44 | 74 / 36 / 12 | 77 |
+| 54 ảnh xác thực, v2 tiêu chuẩn | 137 | 31 | 21 | 31 / 21 / 0 | 21 |
+| 54 ảnh xác thực, v3 tiêu chuẩn | 137 | 33 | 19 | 33 / 16 / 3 | 28 |
+
+Trong 256 vật của 101 ảnh, 133 vật có khung giao nhau hoặc cách nhau không quá 2,5% theo mỗi chiều ảnh. Chế độ tiêu chuẩn tăng từ 52 lên 59 khung khớp trong nhóm này, số đúng cả khung và nhãn gốc tăng từ 33 lên 38. Quét kỹ tăng từ 60 lên 65 và từ 37 lên 43. Đây là phép đo khoảng cách giữa các khung, không xác định vật nào thực sự che vật khác. Trên 48 cảnh ghép, tổng số khớp và số nhãn gốc đúng không thay đổi so với v2. [Bảng tổng hợp theo từng ảnh và phiên bản](tests/measurements.csv).
+
+Các số đo dùng để phát triển và chọn ngưỡng. Không có dữ liệu camera cá nhân đã được duyệt. Tập 54 ảnh thuộc tập xác thực đã dùng để so sánh cấu hình. Kết quả chưa đại diện cho điện thoại thật. Ở chế độ tiêu chuẩn, v3 tìm được thêm vật nhưng sai nhãn gốc nhiều hơn trên 101 ảnh, đồng thời có thêm khung chưa ghép trên 54 ảnh. Hệ thống vẫn bỏ sót hơn một nửa số vật trong hai tập.
+
+### Học định vị và phân loại
+
+Dùng lại [cách chia theo nguồn của v2](models/field-v2-sources.csv), giữ riêng toàn bộ 274 ảnh xác thực và 101 ảnh đánh giá. Không có ảnh mới do người dùng tải lên trong lần học này.
+
+- **Định vị.** Dùng 769 ảnh TACO thuộc tập học và ba vùng quét trên mỗi ảnh. Lấy đặc trưng ReLU6 kích thước 432 × 12 × 12 của Mobile Object Localizer. Học 432 hệ số và một độ lệch với hàm mất mát logistic cân bằng hai nhóm, 120 lượt, L2 0,00022. Tập gồm 3.815 vùng chuẩn hoặc khớp với vật, 8.424 đề xuất có IoU dưới 0,22 với toàn bộ khung chuẩn. Tăng trọng số 35% cho 1.602 mẫu dương có vật ở gần. [Lớp tích chập 1 × 1](scripts/localizer-v3.cjs) tạo 144 điểm trong cùng lượt chạy CNN. Lấy trung bình nội suy tại chín điểm bên trong khung rồi áp dụng Sigmoid.
+- **Phân loại.** [Tạo 1.187 biến thể](scripts/occlude.cjs) bằng cách che 32–69 pixel ở một cạnh của ảnh cắt 224 × 224, dùng một vùng thuộc lớp khác trong tập học. Đây là biến thể tổng hợp, không phải ảnh độc lập. [Học tiếp Dense](scripts/train-field-v3.cjs) từ v2 với 12 lượt, L2 0,00010, lũy thừa cân bằng lớp 0,85. Giữ 60% trọng số vừa học và 40% v2. Khi đánh giá riêng trên 113 vùng do bộ định vị cũ cắt đúng, số nhãn đúng tăng từ 69 lên 72. Trên 409 vùng cắt chuẩn, kết quả giảm từ 272 xuống 269. Vì vậy chế độ một vật và cảnh vật lớn vẫn dùng đầu ra v2. Studio tiếp tục so sánh trên vùng cắt với đầu phân loại cận cảnh và ưu tiên phiên bản cá nhân khi được phát hành.
+- **Lúc quét.** Giữ giới hạn 6 hoặc 10 lượt định vị, tối đa 8 vùng phân loại. Dùng khung toàn cảnh đầu tiên để chọn cách quét. Khi cần tìm vật nhỏ, chế độ tiêu chuẩn quét vùng giữa và bốn vùng nửa kích thước ảnh ở giữa mỗi cạnh. Bộ lọc kết hợp điểm vùng, điểm vật so với nền, mức đồng thuận định vị và khoảng cách giữa hai điểm phân loại cao nhất. Không cộng các điểm định vị vào xác suất vật liệu. Nhãn “Chưa rõ” áp dụng trong chế độ nhiều vật nếu điểm cao nhất dưới 35% hoặc hai nhãn của vùng nhỏ cách nhau dưới 4 điểm phần trăm. CSV lưu cả dự đoán gốc. [Quy trình suy luận](site/vision.js).
+
+### Mô phỏng chuyển động
+
+Ứng dụng chờ một lần xác nhận trên camera nếu cả điểm định vị dưới 40% và điểm nhãn dưới 50%. Với vùng đã được xác nhận ở lượt trước và trùng trên 50% theo IoU sau khi bám chuyển động, hệ thống giảm ngưỡng lọc tổng hợp 0,05. Vẫn cần đề xuất và điểm số CNN mới. Không truyền nhãn cũ sang vật mới. Bước xác nhận có thể làm trễ khung yếu một lượt hoặc bỏ qua vật xuất hiện rất ngắn. Chức năng này không áp dụng cho ảnh video đang tạm dừng.
+
+[Đánh giá trên 66 khung hình mô phỏng](tests/motion.csv) lấy mỗi ảnh thứ mười trong danh sách 101 ảnh đã sắp xếp, bắt đầu ở chỉ số 0. Phóng ảnh 6% và tịnh tiến 6 bước, thu được 174 lượt xuất hiện vật. V2 và v3 lần lượt khớp vị trí 73 và 74 lượt, đúng cả vị trí lẫn nhãn gốc 47 và 48 lượt, cùng có 26 nhãn gốc sai. Khung chưa ghép giảm từ 60 xuống 59. V3 hiển thị 43 tên đúng, 21 tên sai và 10 trường hợp chưa rõ. Các ảnh lặp lại không độc lập. Kết quả mô phỏng dùng để điều chỉnh bộ lọc, không chứng minh thay đổi trên phần cứng camera thật. Trên 54 ảnh xác thực tĩnh, thời gian trung vị đo cục bộ bằng WASM một luồng là 636 ms với v2 và 608 ms với v3. Đây là thời gian suy luận và cập nhật khung trong thử nghiệm có tải nền, không phải tốc độ phát video.
+
+### Tái tạo
+
+Dùng thư mục ảnh, chú thích và bộ đệm của v2 theo phần bên dưới. Cài cả `onnx-proto@8.0.1` để tạo đầu ra đặc trưng cho CNN định vị. Các tệp đầu ra của lệnh huấn luyện phải chưa tồn tại. Dùng đúng thư mục ảnh của từng nhóm cho lệnh đánh giá và không chia tiến trình nếu cần một tệp kết quả duy nhất.
+
+```sh
+node scripts/train-region.cjs <thu-muc-ort> <anh> <annotations.json> <region-v3.json>
+node scripts/occlude.cjs <thu-muc-ort> <anh> <annotations.json> <bien-the>
+node scripts/train-field-v3.cjs <thu-muc-dem-v2> <bien-the> <field-v3.json>
+node tests/evaluate-field.cjs <thu-muc-ort> <annotations.json> <anh-38> <anh-63> <ket-qua.json>
+node tests/evaluate-motion.cjs <thu-muc-ort> <danh-sach-101.json> 3 site <chuyen-dong.json>
+```
+
+Để đánh giá chuyển động, danh sách đầu vào gồm các hàng tiêu chuẩn từ kết quả tĩnh, sắp theo nhóm rồi theo ID tăng dần. Đặt hai thư mục ảnh `taco-test` và `taco-extra` trong thư mục chứa `ort.mjs`. Để đối chiếu v2, dùng bộ mã nguồn v2, đồ thị MobileNetV2 v2 và tham số phiên bản 2. Kết quả từng ảnh có thể khác nhẹ do cách giải mã và nội suy ảnh trên các thiết bị.
+
 ## CNN thực địa v2
 
 So sánh với [v1 tại cf7f69e](https://github.com/VuXuanSangdz/sortlab-cnn/tree/cf7f69e147f4cce9d83815230a578937d5f3c09a). Mỗi ô theo thứ tự **khớp vị trí / đúng cả vị trí và nhãn / sai nhãn trên khung khớp / dự đoán chưa ghép**. Ghép một-một theo IoU giảm dần, yêu cầu IoU ≥ 0,5. Tính cả nhãn có dấu hỏi. [CSV từng ảnh](tests/measurements.csv) giữ tên `final` và `final-detail` của v1, bổ sung `v2` và `v2-detail`.

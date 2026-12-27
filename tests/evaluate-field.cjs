@@ -34,8 +34,8 @@ async function main() {
     }
   }
   assert.equal(scenes.reduce((s,a)=>s+a.truth.length,0),256);
-  const detector=await graph("localizer.onnx");
-  const classifier=await graph("mobilenet-field-v2.onnx");
+  const detector=await graph("v3-localizer.onnx");
+  const classifier=await graph("mobilenet-field-v3.onnx");
   const src=fs.readFileSync("site/vision.js","utf8");
   const vision=vm.runInNewContext(src+"\n;({detectObjects})",{ort,Float32Array});
   const det=createCanvas(192,192).getContext("2d"), mat=createCanvas(224,224).getContext("2d");
@@ -47,7 +47,7 @@ async function main() {
     scene.getContext("2d").drawImage(img,0,0);
     for(const detailed of [false,true]){
       const obs=await vision.detectObjects({detector,classifier},scene,det,mat,()=>true,null,detailed);
-      const predictions=obs.map(a=>[a.left,a.top,a.right,a.bottom,a.index,a.score]);
+      const predictions=obs.map(a=>[a.left,a.top,a.right,a.bottom,a.index,a.score,a.unresolved]);
       out.push({id,truth,group,detailed,predictions,...measure(truth,predictions)});
     }
   }
@@ -65,13 +65,24 @@ function measure(truth,predictions){
     if(iou>=.5)pairs.push({a,b,iou});
   }
   const used=new Set();
-  let found=0,correct=0;
+  const close=truth.filter(a=>truth.some(b=>b!==a &&
+    Math.min(a[2],b[2])-Math.max(a[0],b[0])>=-.025 &&
+    Math.min(a[3],b[3])-Math.max(a[1],b[1])>=-.025));
+  let found=0,correct=0,nearFound=0,nearCorrect=0,abstain=0,namedCorrect=0;
   for(const {a,b} of pairs.sort((a,b)=>b.iou-a.iou)){
     if(used.has(a)||used.has(b))continue;
     found++;
     correct+=Number(a[4]===b[4]);
+    if(close.includes(a)){
+      nearFound++;
+      nearCorrect+=Number(a[4]===b[4]);
+    }
+    if(b[6])abstain++;
+    else namedCorrect+=Number(a[4]===b[4]);
     used.add(a);used.add(b);
   }
-  return {found,correct,wrong:found-correct,unmatched:predictions.length-found};
+  return {found,correct,wrong:found-correct,unmatched:predictions.length-found,
+    close:close.length,nearFound,nearCorrect,abstain,namedCorrect,namedWrong:found-abstain-namedCorrect};
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+if(require.main===module)main().catch(error=>{console.error(error);process.exitCode=1;});
+module.exports={measure};

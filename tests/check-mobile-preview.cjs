@@ -40,7 +40,9 @@ async function checkOverlay(page, expanded) {
         near(rect.right, area.left + obj.right * area.width) &&
         near(rect.bottom, area.top + obj.bottom * area.height) &&
         parseFloat(border.borderLeftWidth) >= 1 &&
-        tag.textContent.includes(materials[obj.index].name + " " + percent(obj.score)) &&
+        (obj.unresolved === (obj.score < .35 || (obj.region!=null && obj.gap<.04)) &&
+          (obj.unresolved ? tag.textContent === "Chưa rõ · " + percent(obj.score) :
+            tag.textContent.includes(materials[obj.index].name + " " + percent(obj.score)))) &&
         tags[i].left >= area.left - 1 && tags[i].top >= area.top - 1 &&
         tags[i].right <= area.right + 1 && tags[i].bottom <= area.bottom + 1 &&
         border.borderLeftColor === getComputedStyle(tag).backgroundColor &&
@@ -89,6 +91,24 @@ async function checkTracking(page) {
     return tracker.commit([]).length === 0 && next.every((o,i)=>o.index === changed[i].index &&
       o.index !== before[i].index && o.values === changed[i].values);
   }), "Motion must never override CNN labels or resurrect missing objects");
+  assert.ok(await page.evaluate(() => {
+    const canvas=document.createElement("canvas");
+    canvas.width=320;
+    canvas.height=240;
+    canvas.getContext("2d").drawImage(video,0,0,320,240);
+    const tracker=new MotionTracker();
+    const sample={...objects[0],confirm:true};
+    tracker.capture(canvas);
+    if(tracker.commit([sample],true).length) return false;
+    tracker.capture(canvas);
+    if(tracker.confirmedPositions().length!==0) return false;
+    if(tracker.commit([sample],true).length!==1) return false;
+    tracker.capture(canvas);
+    if(tracker.confirmedPositions().length!==1) return false;
+    if(tracker.commit([],true).length) return false;
+    tracker.capture(canvas);
+    return tracker.commit([sample],false).length===1;
+  }), "Confirm a weak live proposal once, discard when absent, never delay paused media");
   await page.evaluate(() => {
     const detect = window.detectObjects;
     window.detectObjects = async (...args) => {

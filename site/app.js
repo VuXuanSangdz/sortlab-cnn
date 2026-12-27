@@ -175,7 +175,8 @@ function renderScores() {
     box.className = certain ? "object-box" : "object-box uncertain";
     box.style.setProperty("--material", material.color);
     tag.style.setProperty("--material", material.color);
-    const title = material.name + " " + percent(score) + (certain ? "" : " ?");
+    const title = object.unresolved ? "Chưa rõ · " + percent(score) :
+      material.name + " " + percent(score) + (certain ? "" : " ?");
     if (tag.textContent !== title) tag.textContent = title;
   }
   while (marks.children.length > markIndex) marks.lastElementChild.remove();
@@ -214,10 +215,13 @@ function recordSample(source, frameTime) {
     history.push({
       left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom,
       model: "Mobile Object Localizer + MobileNetV2 " +
-        (object.version ? "Studio v" + object.version : SortCloud.fixed ? "iAny" : "thực địa v2"),
+        (object.version ? "Studio v" + object.version : SortCloud.fixed ? "iAny" :
+          object.region==null ? "v3 · cận cảnh v2" : "v3 · nhiều vật"),
       scan: object.detailed ? "Quét kỹ" : "Tiêu chuẩn", locationScore: object.locationScore,
       quality: object.quality,
-      score: object.score, values: object.values, name: materials[object.index].name,
+      score: object.score, values: object.values, region:object.region,
+      rawName: materials[object.index].name,
+      name: object.unresolved ? "Chưa rõ" : materials[object.index].name,
       accepted: object.score >= Number(threshold.value) / 100,
       timestamp, mode: source.file ? "Video" : "Camera",
       recognition: target ? "Một vật" : "Nhiều vật",
@@ -248,7 +252,8 @@ function recordSample(source, frameTime) {
 function exportCsv() {
   const csvRow = fields => fields.map(value => '"' + String(value ?? "").replaceAll('"', '""') + '"').join(",");
   const headings = ["Thời điểm (UTC)", "Nguồn", "Giây trong video", "Nhóm dự đoán", "Điểm", "Ngưỡng (%)", "Chấp nhận", "Trái (0–1)", "Trên (0–1)", "Phải (0–1)", "Dưới (0–1)", ...labels];
-  headings.push("Chế độ nhận dạng", "CNN", "Cách quét", "Điểm định vị", "Điểm vật so với nền");
+  headings.push("Chế độ nhận dạng", "CNN", "Cách quét", "Điểm định vị", "Điểm vật so với nền",
+    "Điểm vùng CNN", "Nhãn CNN trước ngưỡng");
   const records = history.map(entry => csvRow([
     entry.timestamp.toISOString(),
     entry.mode,
@@ -259,7 +264,8 @@ function exportCsv() {
     entry.accepted ? "Có" : "Không",
     ...[entry.left, entry.top, entry.right, entry.bottom].map(value => value.toFixed(5)),
     ...entry.values.map(value => value.toFixed(6)),
-      entry.recognition, entry.model, entry.scan, entry.locationScore.toFixed(6), entry.quality?.toFixed(6) ?? ""
+    entry.recognition, entry.model, entry.scan, entry.locationScore.toFixed(6), entry.quality?.toFixed(6) ?? "",
+    entry.region?.toFixed(6) ?? "", entry.rawName
   ]));
   const blob = new Blob(["\uFEFF", [csvRow(headings), ...records].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -323,9 +329,9 @@ function loadModel() {
         }
         return ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
       }
-      const detector = await load("localizer.onnx");
+      const detector = await load("v3-localizer.onnx");
       try {
-        return { detector, classifier: await load("mobilenet-field-v2.onnx") };
+        return { detector, classifier: await load("mobilenet-field-v3.onnx") };
       } catch (error) {
         await detector.release();
         throw error;
@@ -659,9 +665,10 @@ async function classify() {
       stopMotion(source);
     }
     motion?.capture(frame);
-    const samples = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target, detailed);
+    const recent=live && motion ? motion.confirmedPositions() : [];
+    const samples = await detectObjects(source.session, frame, detectorContext, materialContext, isCurrent, target, detailed, recent);
     if (!isCurrent()) return;
-    objects = motion && motion === source.motion ? motion.commit(samples) : samples;
+    objects = motion && motion === source.motion ? motion.commit(samples,live) : samples;
     [frame, resultFrame] = [resultFrame, frame];
     renderScores();
     source.failures = 0;

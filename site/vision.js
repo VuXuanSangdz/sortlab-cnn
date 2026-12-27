@@ -15,7 +15,8 @@ const materials = [
 const searchViews = [
   [0,0,1,1], [.17,.17,.66,.66],
   [0,0,.65,.65], [.35,0,.65,.65], [0,.35,.65,.65], [.35,.35,.65,.65],
-  [0,0,.62,1], [.38,0,.62,1], [0,0,1,.62], [0,.38,1,.62]
+  [0,0,.62,1], [.38,0,.62,1], [0,0,1,.62], [0,.38,1,.62],
+  [.25,0,.5,.5],[.25,.5,.5,.5],[0,.25,.5,.5],[.5,.25,.5,.5]
 ];
 
 function localizerTensor(context,frame,[x,y,w,h]) {
@@ -33,16 +34,35 @@ function localizerTensor(context,frame,[x,y,w,h]) {
 
 // A crop that ends at an artificial edge can show part of a larger
 // object. Only the original image boundaries allow truncated objects.
-function remap(box, [x,y,w,h], view, edge=.03) {
+function remap(box, [x,y,w,h], view, edge=.03, minimum=.155) {
   const {left,top,right,bottom,confidence}=box;
-  if (confidence<0.155 || (x>0&&left<edge) || (y>0&&top<edge) ||
+  if (confidence<minimum || (x>0&&left<edge) || (y>0&&top<edge) ||
       (x+w<.999 && right>1-edge) || (y+h<.999 && bottom>1-edge)) return null;
   const area=(right-left)*(bottom-top)*w*h;
   if (area<0.003 || (view && area>.76*w*h)) return null;
   return {left:x+left*w,top:y+top*h,right:x+right*w,bottom:y+bottom*h,confidence,view,area};
 }
 
-function decodeProposals(localizer, output, index) {
+// Bilinear pooling over the inner half of a proposal avoids adjacent objects.
+function poolRegion(map,b,[x,y,w,h]){
+  let logit=0;
+  for(const u of [.25,.5,.75])for(const v of [.25,.5,.75]){
+    const X=Math.max(0,Math.min(11,(b.left+u*(b.right-b.left)-x)*12/w-.5));
+    const Y=Math.max(0,Math.min(11,(b.top+v*(b.bottom-b.top)-y)*12/h-.5));
+    const a=Math.floor(X),c=Math.floor(Y);
+    for(let i=a;i<=Math.min(11,a+1);i++)for(let j=c;j<=Math.min(11,c+1);j++){
+      const weight=(1-Math.abs(i-X))*(1-Math.abs(j-Y))/9;
+      logit+=weight*map[j*12+i];
+    }
+  }
+  if(!Number.isFinite(logit)) throw Error('Sai điểm CNN định vị.');
+  return 1/(1+Math.exp(-logit));
+}
+
+function decodeProposals(localizer, output, index, spatial=false, training=false) {
+  const map=output.region_logits?.data;
+  if(spatial && !training && map?.length!==144) throw Error("Thiếu bản đồ CNN định vị.");
+  const minimum=spatial ? .075 : .155;
   const [boxes,,scores,count]=localizer.outputNames.map(name=>output[name]?.data);
   if (count?.length!==1 || !Number.isInteger(count[0]) || count[0]<0 ||
       scores?.length!==100 || boxes?.length!==400 || count[0]>100) {
@@ -51,12 +71,13 @@ function decodeProposals(localizer, output, index) {
   const items=[];
   for (let i=0;i<count[0] && items.length<16;i++) {
     const confidence=scores[i];
-    if (!Number.isFinite(confidence) || confidence<.155 || confidence>1) continue;
+    if (!Number.isFinite(confidence) || confidence<minimum || confidence>1) continue;
     const bounds=boxes.subarray(i*4,i*4+4);
     if (!bounds.every(Number.isFinite)) continue;
     const [top,left,bottom,right]=bounds.map(v=>Math.min(1,Math.max(0,v)));
     if (right-left<.03 || bottom-top<.03) continue;
-    const box=remap({left,top,right,bottom,confidence},searchViews[index],index);
+    const box=remap({left,top,right,bottom,confidence},searchViews[index],index,spatial ? .012 : .03,minimum);
+    if (box && spatial && !training) box.region=poolRegion(map,box,searchViews[index]);
     if (box) items.push(box);
   }
   return items;
@@ -127,17 +148,41 @@ function combineViews(proposals, threshold=0.32, tileThreshold=0.42, support=0.2
 // One fixed snapshot for all views. Cancel the remaining work when the
 // user seeks, switches mode or changes the source. Never queue frames.
 async function locateRegions(detector, context, frame, isCurrent, detailed, recover=false) {
-  const proposals=[];
-  const passes = detailed ? searchViews.length : 6;
-  for (let index=0; index<passes; index++) {
-    const view = searchViews[index];
-    if (!isCurrent()) return [];
-    const input=localizerTensor(context,frame,view);
+  const scan=async(index,spatial)=>{
+    const input=localizerTensor(context,frame,searchViews[index]);
     const output=await detector.run({[detector.inputNames[0]]:input});
-    proposals.push(...decodeProposals(detector,output,index));
+    return decodeProposals(detector,output,index,spatial);
+  };
+  if (!isCurrent()) return [];
+  const proposals=await scan(0,recover);
+  // Use the first pass to decide scale, keeping the same 6/10 pass budget.
+  const close=proposals.filter(b=>b.area>=.075 && b.confidence>=.20);
+  const large=close.some(b=>b.confidence>=.42) &&
+    (close.length>=2 || close[0].area>=.16 || close[0].confidence>=.72);
+  const spatial=recover && !large;
+  const rest=detailed ? [1,2,3,4,5,6,7,8,9] : spatial ? [1,10,11,12,13] : [1,2,3,4,5];
+  for(const index of rest){
+    if(!isCurrent()) return [];
+    proposals.push(...await scan(index,spatial));
   }
+  if (!recover) return combineViews(proposals);
+  if (!spatial) return closeRegions(proposals.filter(b=>b.confidence>=.155),detailed);
+  const regions=combineViews(proposals.filter(b=>b.confidence>=.12),.15,.17,.125);
+  for(const box of regions) box.priority=box.region+.55*Math.min(box.rank,.7);
+  // Ten tiles yield more incidental fragments than the standard six views.
+  const selected=regions.filter(b=>b.priority>=.65 && (!detailed || b.rank>=.19))
+    .sort((a,b)=>b.priority-a.priority).slice(0,8);
+  for(const b of selected){
+    b.spatial=true;
+    b.crowded=selected.some(a=>a!==b && Math.min(a.right,b.right)-Math.max(a.left,b.left)>=-.025 &&
+      Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>=-.025);
+  }
+  return selected;
+}
+
+function closeRegions(proposals,detailed){
   const primary=combineViews(proposals);
-  if (!recover) return primary;
+
   // Reconsider borderline proposals from the same CNN passes. The two
   // thresholds affect selection only, so fused coordinates are identical.
   const expanded=combineViews(proposals,.20,.24,.165);
@@ -191,18 +236,31 @@ function cnnInputs(classifier, crop, weights = null) {
 
 // The two heads share one forward pass. A deliberate single-object tap and
 // the original iAny comparison keep their unfiltered proposals.
-function keepRegion(quality, rank, score) {
+function keepRegion(quality, rank, score, region, gap=score, crowded=false, repeated=false) {
   if (!Number.isFinite(quality) || quality<0 || quality>1) throw Error("Sai điểm lọc nền CNN.");
   // This gate never changes the CNN label or the seven Softmax scores.
-  return .5*quality + .25*Math.min(.75,rank) + .25*score >= .56;
+  const allowance=repeated ? .05 : 0;
+  if (region===null) return .5*quality+.25*Math.min(.75,rank)+.25*score>=.56-allowance;
+  if (!Number.isFinite(region) || region<0 || region>1) throw Error("Sai điểm vùng.");
+  const support=.30*quality+.30*region+.10*Math.min(.75,rank)+.10*score+.20*gap;
+  // High spatial agreement can confirm the object even when two material
+  // scores are almost tied. Preserve the box and abstain on the label.
+  if (region>=.90 && rank>=.45 && quality>=.5) return true;
+  return gap>=.04 && support>=(crowded ? .54 : .56)-allowance;
+}
+
+function samePosition(box,p){
+  const intersection=overlap(box,p);
+  const union=box.area+(p.right-p.left)*(p.bottom-p.top)-intersection;
+  return intersection>.50*union;
 }
 
 // Only the seven-way Softmax of the classification CNN determines the label.
-async function detectObjects({detector, classifier}, frame, detectorContext, materialContext, isCurrent, target = null, detailed = false) {
+async function detectObjects({detector, classifier}, frame, detectorContext, materialContext, isCurrent, target = null, detailed = false, recent = []) {
   const shared = typeof SortCloud === "undefined" ? null : SortCloud;
   const version = shared?.version || 0;
   const weights = shared?.weights;
-  const prob = weights ? "sortlab_prob" : shared?.fixed ? classifier.outputNames[0] : "field_prob";
+  const primary = weights ? "sortlab_prob" : shared?.fixed ? classifier.outputNames[0] : "field_prob";
   const filter = !target && !shared?.fixed;
   const boxes = await locateRegions(detector, detectorContext, frame, isCurrent, detailed, filter);
   if (!isCurrent()) return [];
@@ -211,15 +269,21 @@ async function detectObjects({detector, classifier}, frame, detectorContext, mat
   for (const box of selected) {
     if (!isCurrent()) return [];
     const crop = materialTensor(materialContext, frame, box);
+    const prob = box.spatial && !weights ? "scene_prob" : primary;
     const result = await classifier.run(cnnInputs(classifier, crop, weights), filter ? [prob,"field_quality"] : [prob]);
     const quality = filter ? result.field_quality?.data[0] : null;
     const values = Array.from(result[prob].data);
     if (values.length !== materials.length || values.some(v => !Number.isFinite(v) || v < 0 || v > 1) ||
         Math.abs(values.reduce((a,b) => a+b, 0) - 1) > 0.001) throw Error("Sai điểm phân loại CNN.");
     const score = Math.max(...values);
-    if (filter && !keepRegion(quality,box.rank,score)) continue;
+    const gap=score-values.slice().sort((a,b)=>b-a)[1];
+    const region=box.spatial ? box.region : null;
+    const repeated=filter && recent.some(p=>samePosition(box,p));
+    if (filter && !keepRegion(quality,box.rank,score,region,gap,box.crowded,repeated)) continue;
     const {left,top,right,bottom,area,confidence} = box;
-    objects.push({left,top,right,bottom,area,locationScore:confidence,quality,
+    const unresolved=filter && (score<.35 || (region!==null && gap<.04));
+    const confirm=filter && confidence<.40 && score<.50;
+    objects.push({left,top,right,bottom,area,locationScore:confidence,quality,region,gap,unresolved,confirm,
       detailed,version,values,score,index:values.indexOf(score)});
   }
   return isCurrent() ? objects.sort((a, b) => a.left - b.left) : [];

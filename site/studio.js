@@ -7,7 +7,7 @@ let boxes=[], selected=-1, mode="draw", drag=null, historyStack=[];
 const displayDate=x=>new Date(x).toLocaleString("vi-VN");
 const pct=x=>(x*100).toFixed(1)+"%";
 const stamp=t=>(t/1000).toFixed(3)+" s";
-const version=n=>n?"v"+n:"CNN thực địa v2";
+const version=n=>n?"v"+n:"CNN thực địa v3";
 const filePath=()=>"/files/"+file.id;
 const framePath=()=>filePath()+"/frames/"+ms;
 function msg(text,error=false) {
@@ -385,8 +385,8 @@ async function model(name){
 $("suggest").onclick=()=>task(async()=>{
   if(boxes.length && !confirm("Thay các khung đang sửa bằng gợi ý AI? Bạn có thể hoàn tác."))return;
   msg("Đang tìm vật trong ảnh…");
-  const classifier=await model("mobilenet-field-v2");
-  const detector=await model("localizer");
+  const classifier=await model("mobilenet-field-v3");
+  const detector=await model("v3-localizer");
   const candidates=await detectObjects({classifier,detector},canvas,detection.getContext("2d"),cropContext,()=>true);
   if(!candidates.length) return msg("AI chưa tìm thấy vật. Hãy tự vẽ khung.");
   remember();
@@ -395,7 +395,7 @@ $("suggest").onclick=()=>task(async()=>{
 });
 async function save(approved){
   msg("Đang chuẩn bị dữ liệu…");
-  const cnn=await model("mobilenet-field-v2"),features=[];
+  const cnn=await model("mobilenet-field-v3"),features=[];
   for(const [i,b] of boxes.entries()){
     msg("Trích xuất đặc trưng CNN cho vật "+(i+1)+"/"+boxes.length+"…");
     const output=await cnn.run(cnnInputs(cnn,materialTensor(cropContext,canvas,b)));
@@ -422,7 +422,7 @@ function publish(n){
 function models(){
   const list=$("versions");
   list.replaceChildren();
-  if(!catalog.models.length)list.append(el("p","Chưa có phiên bản huấn luyện. Các thiết bị đang dùng CNN thực địa v2."));
+  if(!catalog.models.length)list.append(el("p","Chưa có phiên bản huấn luyện. Các thiết bị đang dùng CNN thực địa v3."));
   for(const model of catalog.models){
     const {version:v,metrics:m}=model;
     const current=catalog.active===v, stale=catalog.revision!==model.revision||catalog.active!==model.parent;

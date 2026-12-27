@@ -17,7 +17,7 @@ async function main() {
   const graph = name => ort.InferenceSession.create(fs.readFileSync(path.join(assets, name)), { executionProviders: ["wasm"] });
 
 
-  const classifier=await graph("mobilenet-field-v2.onnx");
+  const classifier=await graph("mobilenet-field-v3.onnx");
   const {materialTensor,cnnInputs}=vm.runInNewContext(fs.readFileSync('site/vision.js','utf8')+'\n;({materialTensor,cnnInputs})',{ort,Float32Array});
   const c=createCanvas(224,224).getContext("2d");
   const dir=process.argv[3];

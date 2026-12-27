@@ -38,7 +38,7 @@ function objectness(feature,w){
   return 1/(1+Math.exp(-dot(w,feature)-w[width]));
 }
 
-function fit(rows,quality,logScale,lambda,steps,balance){
+function fit(rows,quality,logScale,lambda,steps,balance,initial=previous.weights,weightFor=null){
   const count=quality?2:size;
   const totals=new Float64Array(count);
   const samples=[];
@@ -47,7 +47,7 @@ function fit(rows,quality,logScale,lambda,steps,balance){
     const outdoor=/^\d+$/.test(b.source);
     const target=quality?Number(b.label>=0):b.label;
     // Give the detector's own examples more influence than artificial views.
-    const weight=quality ? ({truth:outdoor?1:.5,flip:.25,hit:2,miss:3,background:1})[b.kind]
+    const weight=weightFor ? weightFor(b,outdoor) : quality ? ({truth:outdoor?1:.5,flip:.25,hit:2,miss:3,background:1})[b.kind]
       : ({truth:outdoor?1:.70,flip:.55,hit:1.30})[b.kind];
     totals[target]+=weight;
     samples.push({b,target,weight});
@@ -55,7 +55,7 @@ function fit(rows,quality,logScale,lambda,steps,balance){
   assert(totals.every(x=>x>0));
   const norm=totals.reduce((s,x)=>s+x**(1-balance),0);
   for(const s of samples)s.weight/=norm*totals[s.target]**balance;
-  const w=quality ? new Float64Array(width+1) : Float64Array.from(previous.weights);
+  const w=quality ? new Float64Array(width+1) : Float64Array.from(initial);
   const velocity=new Float64Array(w.length);
   const g=new Float64Array(w.length);
   for(let t=1;t<=steps;t++){
