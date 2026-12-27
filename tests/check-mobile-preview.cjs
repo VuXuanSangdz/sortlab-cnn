@@ -94,6 +94,9 @@ async function checkTracking(page) {
     window.detectObjects = async (...args) => {
       window.detectObjects = detect;
       const result = await detect(...args);
+      // Measure the displacement of the actual delayed prediction. Two
+      // independent segmentations can have different crop boundaries.
+      window.capturedX = result.slice().sort((a,b)=>a.top-b.top).map(o=>(o.left+o.right)*320);
       await new Promise(resolve => { window.finishPass = resolve; });
       return result;
     };
@@ -146,10 +149,15 @@ async function checkTracking(page) {
   assert.ok(report.averageError < 12, JSON.stringify(report));
   assert.ok(Math.abs(report.scale - 1.16) < 0.075 && Math.abs(report.fixed - 1) < 0.075, JSON.stringify(report));
   await page.waitForFunction(previous => active.passes > previous && objects?.length === 2, {}, report.initialPass);
-  assert.ok(await page.evaluate(before => objects.slice().sort((a,b)=>a.top-b.top).every((o,i) => {
-    const x = (o.left + o.right) * 320;
-    return Math.abs(x - (before[i].x + (i === 0 ? 84 : -84))) < 18;
-  }), report.before), "Late inference must not rewind the boxes");
+  const delayed = await page.evaluate(() => ({
+    captured: window.capturedX,
+    visible: objects.slice().sort((a,b)=>a.top-b.top).map(o=>(o.left+o.right)*320),
+    passes: active.passes
+  }));
+  assert.equal(delayed.captured.length, 2, JSON.stringify(delayed));
+  assert.ok(delayed.visible.length === 2 && delayed.visible.every((x,i) =>
+    Math.abs(x - (delayed.captured[i] + (i === 0 ? 84 : -84))) < 18),
+    "Late inference must not rewind the boxes " + JSON.stringify({delayed,report}));
   await checkOverlay(page, false);
   await page.evaluate(() => window.movePair(null));
   await page.waitForFunction(() => objects?.length === 0 && !document.querySelector(".object-box"));
@@ -215,7 +223,7 @@ async function main() {
       const stream = scene.captureStream(24);
       let tick = 0;
       setInterval(() => {
-        context.fillStyle = tick++ % 2 ? "#aaa" : "#fff";
+        context.fillStyle = scene.height === 480 ? "#555" : (tick++ % 2 ? "#aaa" : "#fff");
         context.fillRect(0, 0, 24, 24);
       }, 40);
       window.cameraRequests = 0;
