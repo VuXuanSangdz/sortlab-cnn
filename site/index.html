@@ -84,7 +84,7 @@
           <button type="button" id="stop" disabled><i class="stop-icon" aria-hidden="true"></i>Dừng</button>
           <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
         </div>
-        <p class="cloud-info"><b>CNN</b> · Mobile Object Localizer + MobileNetV2 · <span id="shared-model">CNN thực địa v1</span></p>
+        <p class="cloud-info"><b>CNN</b> · Mobile Object Localizer + MobileNetV2 · <span id="shared-model">CNN thực địa v2</span></p>
         <p class="cloud-info"><a href="phuong-phap.html">Phương pháp và báo cáo</a> · <a href="studio.html">Gán nhãn và huấn luyện</a></p>
       </section>
 
@@ -124,7 +124,7 @@
       <p>CNN định vị do Google phát triển, dùng <a href="https://github.com/PINTO0309/PINTO_model_zoo/tree/main/151_object_detection_mobile_object_localizer">bản ONNX của PINTO</a> theo <a href="assets/localizer-license.txt">Apache 2.0</a>. Vật ngoài bảy nhóm vẫn có thể được khoanh và gán nhãn.</p>
       <p>Phần trăm là điểm Softmax của CNN. Dấu hỏi đánh dấu điểm dưới ngưỡng. Lưu ảnh mẫu chỉ tải ảnh về máy. Để dùng ảnh cho huấn luyện, hãy tải vào kho và duyệt nhãn.</p>
       <p><a href="./">CNN thực địa / Studio</a> · <a href="./?base=1">Bộ phân loại iAny gốc</a> · <a href="phuong-phap.html">Xem phương pháp và cách đánh giá</a></p>
-      <p>SortLab đã huấn luyện thêm lớp phân loại thực địa từ 223 mẫu thuộc TACO và RealWaste. Phiên bản mới có thể nhầm vật ở nền phức tạp. Bạn có thể so sánh với iAny gốc trên cùng video.</p>
+      <p>CNN thực địa v2 học từ 1.366 ảnh TACO, RealWaste và TrashNet. Khi quét nhiều vật, CNN kiểm tra từng vùng để loại bớt khung nền. Nếu một vật nhỏ bị bỏ sót, hãy chọn Một vật rồi chạm vào vật đó. Dấu hỏi cho biết điểm phân loại dưới ngưỡng.</p>
       <p>Mô hình phân loại do iAny (E-KHMER Technology) công bố theo CC BY 4.0, huấn luyện trên TrashNet, Drinking Waste Classification và Waste Classification Data. <a href="https://huggingface.co/sengtha/iany-waste-v1">Hồ sơ mô hình</a> · <a href="https://github.com/garythung/trashnet">TrashNet</a> · <a href="https://creativecommons.org/licenses/by/4.0/">Giấy phép mô hình</a></p>
     </details>
   </main>

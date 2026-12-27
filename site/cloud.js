@@ -14,7 +14,7 @@ const SortCloud = (() => {
   function render(offline=false) {
     const el=document.getElementById("shared-model");
     if (el && fixed) {el.textContent="Bản gốc cố định"; return;}
-    if (el) el.textContent=(current?.version ? "Mô hình chung v"+current.version : "CNN thực địa v1") +
+    if (el) el.textContent=(current?.version ? "Mô hình chung v"+current.version : "CNN thực địa v2") +
       (offline ? " · Chưa đồng bộ" : "");
   }
   try {

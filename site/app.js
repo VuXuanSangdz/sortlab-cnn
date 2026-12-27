@@ -214,8 +214,9 @@ function recordSample(source, frameTime) {
     history.push({
       left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom,
       model: "Mobile Object Localizer + MobileNetV2 " +
-        (object.version ? "Studio v" + object.version : SortCloud.fixed ? "iAny" : "thực địa v1"),
+        (object.version ? "Studio v" + object.version : SortCloud.fixed ? "iAny" : "thực địa v2"),
       scan: object.detailed ? "Quét kỹ" : "Tiêu chuẩn", locationScore: object.locationScore,
+      quality: object.quality,
       score: object.score, values: object.values, name: materials[object.index].name,
       accepted: object.score >= Number(threshold.value) / 100,
       timestamp, mode: source.file ? "Video" : "Camera",
@@ -247,7 +248,7 @@ function recordSample(source, frameTime) {
 function exportCsv() {
   const csvRow = fields => fields.map(value => '"' + String(value ?? "").replaceAll('"', '""') + '"').join(",");
   const headings = ["Thời điểm (UTC)", "Nguồn", "Giây trong video", "Nhóm dự đoán", "Điểm", "Ngưỡng (%)", "Chấp nhận", "Trái (0–1)", "Trên (0–1)", "Phải (0–1)", "Dưới (0–1)", ...labels];
-  headings.push("Chế độ nhận dạng", "CNN", "Cách quét", "Điểm định vị");
+  headings.push("Chế độ nhận dạng", "CNN", "Cách quét", "Điểm định vị", "Điểm vật so với nền");
   const records = history.map(entry => csvRow([
     entry.timestamp.toISOString(),
     entry.mode,
@@ -258,7 +259,7 @@ function exportCsv() {
     entry.accepted ? "Có" : "Không",
     ...[entry.left, entry.top, entry.right, entry.bottom].map(value => value.toFixed(5)),
     ...entry.values.map(value => value.toFixed(6)),
-    entry.recognition, entry.model, entry.scan, entry.locationScore.toFixed(6)
+      entry.recognition, entry.model, entry.scan, entry.locationScore.toFixed(6), entry.quality?.toFixed(6) ?? ""
   ]));
   const blob = new Blob(["\uFEFF", [csvRow(headings), ...records].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -324,7 +325,7 @@ function loadModel() {
       }
       const detector = await load("localizer.onnx");
       try {
-        return { detector, classifier: await load("mobilenet-field-v1.onnx") };
+        return { detector, classifier: await load("mobilenet-field-v2.onnx") };
       } catch (error) {
         await detector.release();
         throw error;

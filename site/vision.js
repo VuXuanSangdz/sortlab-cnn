@@ -126,7 +126,7 @@ function combineViews(proposals, threshold=0.32, tileThreshold=0.42, support=0.2
 
 // One fixed snapshot for all views. Cancel the remaining work when the
 // user seeks, switches mode or changes the source. Never queue frames.
-async function locateRegions(detector, context, frame, isCurrent, detailed) {
+async function locateRegions(detector, context, frame, isCurrent, detailed, recover=false) {
   const proposals=[];
   const passes = detailed ? searchViews.length : 6;
   for (let index=0; index<passes; index++) {
@@ -136,7 +136,19 @@ async function locateRegions(detector, context, frame, isCurrent, detailed) {
     const output=await detector.run({[detector.inputNames[0]]:input});
     proposals.push(...decodeProposals(detector,output,index));
   }
-  return combineViews(proposals);
+  const primary=combineViews(proposals);
+  if (!recover) return primary;
+  // Reconsider borderline proposals from the same CNN passes. The two
+  // thresholds affect selection only, so fused coordinates are identical.
+  const expanded=combineViews(proposals,.20,.24,.165);
+  let remaining=detailed ? 3 : 2;
+  return expanded.filter(b=>{
+    if (primary.some(a=>a.left===b.left && a.top===b.top &&
+      a.right===b.right && a.bottom===b.bottom)) return true;
+    if (remaining===0) return false;
+    remaining--;
+    return true;
+  });
 }
 
 function materialTensor(context, frame, box) {
@@ -177,26 +189,37 @@ function cnnInputs(classifier, crop, weights = null) {
   };
 }
 
+// The two heads share one forward pass. A deliberate single-object tap and
+// the original iAny comparison keep their unfiltered proposals.
+function keepRegion(quality, rank, score) {
+  if (!Number.isFinite(quality) || quality<0 || quality>1) throw Error("Sai điểm lọc nền CNN.");
+  // This gate never changes the CNN label or the seven Softmax scores.
+  return .5*quality + .25*Math.min(.75,rank) + .25*score >= .56;
+}
+
 // Only the seven-way Softmax of the classification CNN determines the label.
 async function detectObjects({detector, classifier}, frame, detectorContext, materialContext, isCurrent, target = null, detailed = false) {
   const shared = typeof SortCloud === "undefined" ? null : SortCloud;
   const version = shared?.version || 0;
   const weights = shared?.weights;
   const prob = weights ? "sortlab_prob" : shared?.fixed ? classifier.outputNames[0] : "field_prob";
-  const boxes = await locateRegions(detector, detectorContext, frame, isCurrent, detailed);
+  const filter = !target && !shared?.fixed;
+  const boxes = await locateRegions(detector, detectorContext, frame, isCurrent, detailed, filter);
   if (!isCurrent()) return [];
   const objects = [];
   const selected = selectBoxes(boxes, target, frame).slice(0, 8);
   for (const box of selected) {
     if (!isCurrent()) return [];
     const crop = materialTensor(materialContext, frame, box);
-    const result = await classifier.run(cnnInputs(classifier, crop, weights), [prob]);
+    const result = await classifier.run(cnnInputs(classifier, crop, weights), filter ? [prob,"field_quality"] : [prob]);
+    const quality = filter ? result.field_quality?.data[0] : null;
     const values = Array.from(result[prob].data);
     if (values.length !== materials.length || values.some(v => !Number.isFinite(v) || v < 0 || v > 1) ||
         Math.abs(values.reduce((a,b) => a+b, 0) - 1) > 0.001) throw Error("Sai điểm phân loại CNN.");
     const score = Math.max(...values);
+    if (filter && !keepRegion(quality,box.rank,score)) continue;
     const {left,top,right,bottom,area,confidence} = box;
-    objects.push({left,top,right,bottom,area,locationScore:confidence,
+    objects.push({left,top,right,bottom,area,locationScore:confidence,quality,
       detailed,version,values,score,index:values.indexOf(score)});
   }
   return isCurrent() ? objects.sort((a, b) => a.left - b.left) : [];

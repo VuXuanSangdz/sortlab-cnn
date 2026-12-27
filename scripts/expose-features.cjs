@@ -41,8 +41,10 @@ op("Softmax",[op("Add",[base,bounded],"sortlab_logits")],"sortlab_prob");
 graph.output.push(tensorInfo(features,[1,1280]), tensorInfo("sortlab_prob",[1,7]));
 // A second, frozen CNN head calibrated with public outdoor and household
 // waste crops. Preserve both the original output and the private Studio head.
-const field = require("../models/field-v1.json");
-if (!require("../site/head.js").valid(field.weights) || field.logScale !== .12)
+const field = require("../models/field-v2.json");
+if (!require("../site/head.js").valid(field.weights) || !Number.isFinite(field.logScale) ||
+    field.logScale<0 || field.logScale>1 || field.quality?.length!==1281 ||
+    !field.quality.every(v=>Number.isFinite(v) && Math.abs(v)<=50))
   throw Error("Invalid field weights");
 graph.initializer.push(
   onnx.TensorProto.create({name:"field_scale",dataType:1,dims:[],floatData:[field.logScale]}),
@@ -54,6 +56,14 @@ const correction = op("Clip",[delta,"lower","upper"],"field_correction");
 const prior = op("Mul",[base,"field_scale"],"field_prior");
 op("Softmax",[op("Add",[prior,correction],"field_logits")],"field_prob");
 graph.output.push(tensorInfo("field_prob",[1,7]));
+// A binary head rejects background crops without another pass of the backbone.
+graph.initializer.push(
+  onnx.TensorProto.create({name:"quality_kernel",dataType:1,dims:[1280,1],floatData:field.quality.slice(0,-1)}),
+  onnx.TensorProto.create({name:"quality_bias",dataType:1,dims:[],floatData:[field.quality.at(-1)]})
+);
+const q=op("MatMul",[normalized,"quality_kernel"],"quality_dot");
+op("Sigmoid",[op("Add",[q,"quality_bias"],"quality_logit")],"field_quality");
+graph.output.push(tensorInfo("field_quality",[1,1]));
 const localizer = onnx.ModelProto.decode(fs.readFileSync(process.argv[4]));
 function checkCNN(g, allowed, count) {
   const nodes = g.node;
@@ -61,7 +71,7 @@ function checkCNN(g, allowed, count) {
       nodes.filter(n => n.opType === "Conv").length !== count) throw Error("Unexpected operator or CNN depth");
   console.log(count, "Conv nodes", [...new Set(nodes.map(n => n.opType))].join(", "));
 }
-checkCNN(graph, "Transpose Conv Clip Mul Add Pad GlobalAveragePool Squeeze MatMul Softmax Flatten ReduceL2 Div Max Log".split(" "), 52);
+checkCNN(graph, "Transpose Conv Clip Mul Add Pad GlobalAveragePool Squeeze MatMul Softmax Flatten ReduceL2 Div Max Log Sigmoid".split(" "), 52);
 checkCNN(localizer.graph, ("Mul Sub Conv Clip Add Relu Reshape Transpose Concat Sigmoid Slice Squeeze " +
   "ReduceMax Unsqueeze Exp NonMaxSuppression Shape Cast ReduceSum Pad Gather ArgMax").split(" "), 88);
 const shape = tensor => tensor.type.tensorType.shape.dim.map(d=>Number(d.dimValue)).join();

@@ -34,7 +34,7 @@ function partition(rows) {
   return {train, val, splits};
 }
 
-const field = require("../models/field-v1.json");
+const field = require("../models/field-v2.json");
 function fieldScores(values,feature) {
   const prior = Array.from(values,v=>Math.max(v,1e-6)**field.logScale);
   return predict(prior,feature,field.weights);

@@ -12,7 +12,7 @@
 
 Hai CNN dùng trọng số đã huấn luyện trước. Bản gốc lấy trực tiếp điểm từ [iAny Waste v1](https://huggingface.co/sengtha/iany-waste-v1) của iAny (E-KHMER Technology), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Nguồn dữ liệu gồm [TrashNet](https://github.com/garythung/trashnet), Drinking Waste Classification và Waste Classification Data. SortLab bổ sung đầu ra đặc trưng và một nhánh Dense có thể huấn luyện trong đồ thị ONNX. Trọng số gốc được giữ nguyên.
 
-**CNN thực địa v1** là đầu phân loại mặc định khi Studio chưa phát hành bản riêng. Mạng dùng lớp Dense đã học trên 223 ảnh của TACO và RealWaste. Xem [cách huấn luyện, thử nghiệm và giới hạn](EVALUATION.md). Đầu phân loại iAny gốc vẫn có ở `?base=1`, cùng dùng CNN định vị mới và bỏ qua mọi trọng số đồng bộ. Điểm theo từng vật không phải độ chính xác trên tập kiểm tra. Vật nhỏ hoặc bị che khuất nhiều vẫn có thể bị bỏ sót. Quét kỹ có thể chậm hơn và tạo thêm khung thừa. Vật ngoài bảy lớp vẫn có thể được gán một nhãn. Xem [phương pháp kiểm chứng](site/phuong-phap.html).
+**CNN thực địa v2** là đầu phân loại mặc định khi Studio chưa phát hành bản riêng. Lớp phân loại và lớp lọc nền học từ 1.366 ảnh TACO, RealWaste và TrashNet. Ở chế độ nhiều vật, hai đầu ra này dùng chung một lượt trích đặc trưng cho mỗi vùng. Cột cuối CSV ghi điểm phân biệt vật với nền khi có dùng bộ lọc. Xem [cách huấn luyện, thử nghiệm và giới hạn](EVALUATION.md). Đầu phân loại iAny gốc vẫn có ở `?base=1`, dùng cùng CNN định vị, bỏ qua bước xét thêm vùng yếu, bộ lọc nền và mọi trọng số đồng bộ. Điểm theo từng vật không phải độ chính xác trên tập kiểm tra. Vật nhỏ hoặc bị che khuất nhiều vẫn có thể bị bỏ sót. Quét kỹ có thể chậm hơn và tạo thêm khung thừa. Vật ngoài bảy lớp vẫn có thể được gán một nhãn. Xem [phương pháp kiểm chứng](site/phuong-phap.html).
 
 ## Gán nhãn và huấn luyện
 
@@ -22,7 +22,7 @@ Mở [SortLab Studio](https://sortlab-cnn.onrender.com/studio.html) bằng khóa
 2. Với video, di chuyển đến vị trí mong muốn và bấm **Lấy khung hiện tại**. Để gán nhãn nhiều thời điểm, lưu từng khung trước khi lấy khung tiếp theo.
 3. Chọn loại rác rồi kéo từ góc này sang góc đối diện. Có thể vẽ các khung chồng nhau. **Chọn và sửa** cho phép di chuyển, kéo các góc và sửa nhãn. Có thể dùng **Gợi ý bằng AI** rồi chỉnh từng vật. Mỗi khung tối đa 60 vật.
 4. **Lưu nháp** để xem lại trên thiết bị khác. **Duyệt và lưu** để đưa vào tập dữ liệu. Chỉ duyệt khi đã khoanh đủ các vật cần nhận dạng. Nếu có thay đổi đồng thời, tải lại bản mới trước khi chỉnh sửa.
-5. Trong **Huấn luyện và phát hành**, tạo một ứng viên, xem số mẫu và kết quả từng nhóm rồi quyết định phát hành hoặc giữ bản cũ. Có thể khôi phục bản đã phát hành trước đó hoặc về CNN thực địa v1.
+5. Trong **Huấn luyện và phát hành**, tạo một ứng viên, xem số mẫu và kết quả từng nhóm rồi quyết định phát hành hoặc giữ bản cũ. Có thể khôi phục bản đã phát hành trước đó hoặc về CNN thực địa v2.
 
 ### Mô hình dùng chung
 
@@ -30,9 +30,9 @@ Khi lưu, trình duyệt trích vector 1.280 chiều và bảy điểm ban đầ
 
 Cần ít nhất hai nhãn và hai tệp độc lập cho từng nhãn. Thuật toán cố gắng dành khoảng 20% số tệp để kiểm tra, bảo đảm mỗi nhãn có ở cả hai tập. Các khung cùng video đi chung một tập. Loại bỏ trùng khớp byte, nhưng cần tránh tải lên nhiều bản sao, ảnh chụp liên tiếp hoặc các đoạn cắt của cùng cảnh. Kho giữ nguyên cách chia đã dùng sau lần huấn luyện đầu tiên cho mỗi tệp. Nếu thiếu tệp độc lập cho một nhãn, hãy thêm nguồn mới. Giới hạn mỗi lần huấn luyện trên máy chủ miễn phí là 4.000 vùng đã duyệt.
 
-Studio so sánh ứng viên với bản đang dùng, mặc định là CNN thực địa v1. Chỉ có thể phát hành khi tỷ lệ dự đoán đúng tăng, log loss giảm, mỗi nhãn được đánh giá có ít nhất một mẫu đúng và số mẫu đúng của từng nhóm không giảm so với bản đang dùng. Việc sửa dữ liệu làm mất hiệu lực của ứng viên chưa phát hành. Thử trên các video độc lập trước khi dùng cho công việc thực tế. Kết quả phân loại trên vùng khoanh chưa đo khả năng phát hiện, độ bám khung hay tốc độ camera. Các nhãn chưa có trong tập kiểm tra chưa được đánh giá.
+Studio so sánh ứng viên với bản đang dùng, mặc định là CNN thực địa v2. Chỉ có thể phát hành khi tỷ lệ dự đoán đúng tăng, log loss giảm, mỗi nhãn được đánh giá có ít nhất một mẫu đúng và số mẫu đúng của từng nhóm không giảm so với bản đang dùng. Việc sửa dữ liệu làm mất hiệu lực của ứng viên chưa phát hành. Thử trên các video độc lập trước khi dùng cho công việc thực tế. Kết quả phân loại trên vùng khoanh chưa đo khả năng phát hiện, độ bám khung hay tốc độ camera. Các nhãn chưa có trong tập kiểm tra chưa được đánh giá.
 
-Thiết bị kiểm tra phiên bản khi mở trang nhận dạng qua HTTPS, khi bắt đầu quét, quay lại trang và sau mỗi hai phút quét. Nếu máy chủ đang khởi động hoặc mất mạng, trang dùng trọng số gần nhất đã lưu hoặc CNN thực địa v1. Máy chủ không nhận ảnh hay video từ trang quét. Xóa tệp khỏi Studio không thu hồi các trọng số từng được phát hành. Hãy huấn luyện lại hoặc quay về CNN thực địa v1 nếu cần.
+Thiết bị kiểm tra phiên bản khi mở trang nhận dạng qua HTTPS, khi bắt đầu quét, quay lại trang và sau mỗi hai phút quét. Nếu máy chủ đang khởi động hoặc mất mạng, trang dùng trọng số gần nhất đã lưu hoặc CNN thực địa v2. Máy chủ không nhận ảnh hay video từ trang quét. Xóa tệp khỏi Studio không thu hồi các trọng số từng được phát hành. Hãy huấn luyện lại hoặc quay về CNN thực địa v2 nếu cần.
 
 ### Hạ tầng và sao lưu
 

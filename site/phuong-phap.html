@@ -55,18 +55,21 @@ main.container{width:100%;padding:0}p,li{line-height:1.45}.steps{grid-template-c
 <p>MobileNetV2 nhận ảnh cắt với giá trị màu trong khoảng [−1, 1]. Các khối tích chập tách theo kênh và kết nối dư đảo trích đặc trưng. Phép lấy trung bình toàn cục tạo vector 1.280 chiều. Lớp phân loại và Softmax cho bảy điểm có tổng bằng 1. Hệ thống lấy nhãn có điểm cao nhất.</p>
 <p>Bảy nhóm gồm lon kim loại, thủy tinh, hữu cơ, rác khác, giấy, chai nhựa và nhựa khác. Bảy màu liên kết khung với thanh điểm. Ngưỡng hiển thị mặc định là 65%. Dự đoán dưới ngưỡng có dấu hỏi.</p>
 <p class="note"><b>Phạm vi của CNN.</b> Hai mạng thực hiện tách vùng và phân loại. Việc gộp khung, chọn vật, bám chuyển động và vẽ nhãn là các bước xử lý bổ trợ. Bộ bám khung chỉ cập nhật vị trí hiển thị giữa các lượt suy luận, không quyết định loại rác.</p>
-<h2 class="next">Huấn luyện lớp phân loại thực địa</h2>
-<p>SortLab giữ cố định CNN định vị và các lớp trích đặc trưng. Lớp Dense mới nhận 1.280 đặc trưng đã chuẩn hóa, kết hợp với 0,12 lần log điểm gốc rồi qua Softmax. Tập gồm 189 ảnh TACO và 93 ảnh RealWaste. Sau 96 lượt học trên 223 mẫu, phiên bản được chọn phân loại đúng 53/59 mẫu xác thực đã cắt sẵn. Các mẫu xác thực được dùng để chọn cấu hình.</p>
-<h2>Kiểm tra trên ảnh có nhiều vật</h2>
-<p>Đối chiếu cùng 101 ảnh khác từ TACO với 256 vật thuộc các nhóm đã ánh xạ. Ghép khung dự đoán với khung thật theo tỷ lệ diện tích giao trên diện tích hợp (IoU), từ cao xuống thấp. Mỗi vật được ghép tối đa một lần với IoU ≥ 0,5. Cột đúng cả hai yêu cầu đúng vị trí và nhãn.</p>
+<h2 class="next">Huấn luyện CNN thực địa v2</h2>
+<p>Giữ cố định mạng định vị và bộ trích đặc trưng MobileNetV2. Từ 1.366 ảnh TACO, RealWaste và TrashNet, SortLab huấn luyện tiếp lớp Dense bảy nhãn và bổ sung một đầu ra Sigmoid phân biệt vật với nền. Hai đầu ra dùng chung 1.280 đặc trưng. Khi quét nhiều vật, hệ thống kết hợp điểm nền, điểm định vị và điểm phân loại để lọc khung.</p>
+<p>Trên 409 vùng được cắt theo nhãn của 274 ảnh xác thực, v1 phân loại đúng 202 vùng (49,4%) và v2 đúng 272 vùng (66,5%). Phép đo này chưa tính các vật mà CNN định vị bỏ sót.</p>
+<h2>Thử nghiệm trên 101 cảnh có nhiều vật</h2>
+<p>Ghép từng khung dự đoán với tối đa một trong 256 vật TACO theo tỷ lệ diện tích giao trên diện tích hợp (IoU) giảm dần, yêu cầu IoU ≥ 0,5. “Đúng cả hai” cần đúng vị trí và nhãn.</p>
 <div class="benchmark">
 <div><b>Phiên bản</b><span>Đúng khung</span><span>Đúng cả hai</span><span>Chưa ghép</span></div>
-<div><b>Trước cập nhật</b><span>48</span><span>14</span><span>55</span></div>
-<div><b>Tiêu chuẩn</b><span>107</span><span>67</span><span>84</span></div>
-<div><b>Quét kỹ</b><span>120</span><span>72</span><span>121</span></div>
+<div><b>v1 tiêu chuẩn</b><span>107</span><span>67</span><span>84</span></div>
+<div><b>v2 tiêu chuẩn</b><span>108</span><span>71</span><span>72</span></div>
+<div><b>v1 quét kỹ</b><span>120</span><span>72</span><span>121</span></div>
+<div><b>v2 quét kỹ</b><span>120</span><span>74</span><span>94</span></div>
 </div>
-<p>Quét kỹ tìm thêm 13 vật nhưng tạo thêm 37 khung chưa ghép. Khung chưa ghép có thể là dự đoán thừa hoặc vật ngoài phạm vi chấm. Bộ ảnh này gồm 38 ảnh dùng thử khi chỉnh cách tách khung và 63 ảnh bổ sung. Kết quả mang tính thăm dò, chưa đo trên điện thoại của người dùng.</p>
-<p class="note"><b>Đọc đúng kết quả.</b> Phần trăm trên màn hình là điểm của từng vật. Vật nhỏ, che khuất hoặc nền phức tạp vẫn dễ bị bỏ sót. Để đối chiếu, dùng <a href="./?base=1">bộ phân loại iAny gốc</a> với cùng CNN định vị mới. CSV ghi phiên bản, cách quét, tọa độ và các điểm dự đoán.</p>
+<p>Chế độ tiêu chuẩn giảm từ 40 xuống 37 nhãn sai trong số khung ghép được, nhưng vẫn bỏ sót 148 vật. Khung chưa ghép có thể là khung thừa hoặc vật ngoài phạm vi chấm. Số đúng cả hai giảm từ 42 xuống 37 trên nhóm 38 ảnh và tăng từ 25 lên 34 trên nhóm 63 ảnh.</p>
+<p>Trên 54 cảnh nhiều vật thuộc tập xác thực (189 vật), chế độ tiêu chuẩn tăng từ 23 lên 31 vật đúng cả hai, giảm từ 49 xuống 21 khung chưa ghép. Số vật khớp vị trí giảm từ 54 xuống 52.</p>
+<p class="note"><b>Giới hạn.</b> Ảnh được dùng khi chọn cấu hình. Kết quả chưa đại diện cho camera điện thoại thực tế. Chế độ Một vật bỏ qua bộ lọc nền. Có thể đối chiếu với <a href="./?base=1">iAny gốc</a>.</p>
 <h2>Tài liệu và trọng số</h2>
 <div class="refs">
 <p>Proença và Simões (2020), <a href="https://arxiv.org/abs/2003.06975">TACO</a>. Single, Iranmanesh và Raad (2023), <a href="https://archive.ics.uci.edu/dataset/908/realwaste">RealWaste</a> qua <a href="https://huggingface.co/datasets/cpoisson/trash-optimizer-dataset">cpoisson</a>, CC BY 4.0. <a href="https://github.com/VuXuanSangdz/sortlab-cnn/blob/main/EVALUATION.md">Cách đo và số liệu theo tập</a>.</p>

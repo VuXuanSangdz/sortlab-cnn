@@ -16,13 +16,19 @@ async function main() {
   ort.env.wasm.wasmBinary = fs.readFileSync(path.join(assets, "ort-wasm-simd-threaded.wasm"));
   const graph = name => ort.InferenceSession.create(fs.readFileSync(path.join(assets, name)), { executionProviders: ["wasm"] });
   const detector = await graph("localizer.onnx");
-  const classifier = await graph("mobilenet-field-v1.onnx");
+  const classifier = await graph("mobilenet-field-v2.onnx");
   try {
     const vision = vm.runInNewContext(fs.readFileSync("site/vision.js", "utf8") +
       "\n" + fs.readFileSync("site/tracking.js", "utf8") +
-      "\n;({detectObjects, materials, selectBoxes, cnnInputs, combineViews, remap, decodeProposals, materialTensor, boxIoU})",
+      "\n;({detectObjects, materials, selectBoxes, cnnInputs, combineViews, remap, decodeProposals, materialTensor, boxIoU, keepRegion})",
       { ort, Float32Array });
     assert.equal(new Set(vision.materials.map(material => material.color)).size, 7);
+    assert.throws(()=>vision.keepRegion(NaN));
+    assert.throws(()=>vision.keepRegion(undefined));
+    assert.equal(vision.keepRegion(0,.99,1),false);
+    assert.equal(vision.keepRegion(1,.5,.7),true);
+    assert.equal(vision.keepRegion(.5,.25,.25),false);
+    assert.equal(vision.keepRegion(.8,.25,.6),true);
     const scene = createCanvas(1024, 384);
     const ctx = scene.getContext("2d");
     const metal = await loadImage(path.join(tmp, "metal.jpg"));
@@ -48,6 +54,10 @@ async function main() {
       const raw = output.sortlab_features.data;
       const norm = Math.hypot(...raw);
       const feat = Array.from(raw, x=>x/norm);
+      const q = require("../models/field-v2.json").quality;
+      const expectedQuality = 1/(1+Math.exp(-feat.reduce((s,x,i)=>s+x*q[i],q[1280])));
+      assert.ok(Math.abs(obj.quality-expectedQuality)<1e-5);
+      assert.equal(obj.quality,output.field_quality.data[0]);
       const expected = head.predict(output[classifier.outputNames[0]].data, feat, w);
       assert.ok(expected.every((p,i)=>Math.abs(p-adapted.sortlab_prob.data[i])<1e-5));
       assert.deepEqual(Array.from(obj.values), Array.from(output.field_prob.data));
@@ -77,6 +87,7 @@ async function main() {
         createCanvas(1, 1).getContext("2d"), createCanvas(224, 224).getContext("2d"), () => true,
         { x, y: 0.5 });
       assert.equal(selected.length, 1);
+      assert.equal(selected[0].quality,null);
       assert.ok(Math.abs((selected[0].left + selected[0].right) / 2 - x) < 0.15);
     }
     assert.equal(calls, 2, "Only the chosen region should be classified on each single-object pass");
