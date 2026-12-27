@@ -48,12 +48,22 @@ node scripts/restore.cjs /path/to/unpacked-archive /path/to/SortLab-admin.txt
 
 Chỉ khôi phục từ bản sao đáng tin cậy vào một Studio còn trống. Lệnh khôi phục gửi lại tệp, nhãn, trạng thái duyệt và đặc trưng. Lịch sử và trọng số được giữ trong ZIP để đối chiếu. Sau khi khôi phục cần chia tập, huấn luyện và xét duyệt phiên bản mới. Nếu đã hết hạn cơ sở dữ liệu, phải có kho hoạt động trước khi khôi phục.
 
-### Huấn luyện lại bộ phát hiện bằng GPU
+### Huấn luyện YOLO trên Google Colab
+
+1. Vào [Studio](https://sortlab-cnn.onrender.com/studio.html), mở **Huấn luyện và phát hành**. Kiểm tra số tệp độc lập cho từng nhãn. Tối thiểu hai nhãn, mỗi nhãn xuất hiện ở ít nhất hai nguồn khác nhau. Có thể thử huấn luyện một phần, nhưng chỉ thay thế bộ phát hiện dùng chung khi cả bảy nhãn có trong tập học và tập kiểm tra.
+2. Chọn **Tạo mã Colab**, sao chép mã riêng bắt đầu bằng `slc_`. Mở [notebook YOLO11n](https://colab.research.google.com/github/VuXuanSangdz/sortlab-cnn/blob/main/notebooks/SortLab_YOLO.ipynb). Chọn **Thời gian chạy → Thay đổi loại thời gian chạy → GPU**, bấm **Chạy tất cả** và dán mã khi notebook hỏi. Không dùng khóa quản trị ở Colab. [Hạn mức Colab miễn phí](https://research.google.com/colaboratory/faq.html) có thể thay đổi, GPU có thể không khả dụng. Notebook dừng khi không có GPU.
+3. Máy ảo Google nhận ảnh JPEG đã duyệt, tọa độ và danh mục nhãn. Tệp video gốc, nhãn nháp, tên tệp và đặc trưng CNN không nằm trong gói. Ảnh đã duyệt vẫn có thể chứa thông tin riêng tư. Chỉ dùng dữ liệu được phép chuyển sang Google. Không chia sẻ mã hay đầu ra phiên riêng tư. Kết thúc phiên và xóa môi trường chạy khi xong.
+4. Mỗi mã cho tải bộ dữ liệu trong 30 phút, gửi lại một ứng viên ONNX trong 12 giờ kể từ lúc tạo. Có thể gửi lại chính tệp đó khi mất phản hồi. Tạo mã mới sẽ vô hiệu hóa mã cũ. Có thể thu hồi mã tại Studio. Dữ liệu đã chuyển sang Google không bị xóa khi thu hồi. Không chỉnh sửa dữ liệu hoặc thay đổi bản đang phát hành trong phiên.
+5. Sau khi Colab gửi thành công, chọn **Tải kết quả → So sánh trên ảnh kiểm tra**. Studio chạy hai bộ phát hiện trong trình duyệt trên cùng tối đa 35 ảnh kiểm tra, ưu tiên mỗi nhóm ít nhất một ảnh. Cả hai sử dụng cùng bộ phân loại chung, không áp dụng mẫu cá nhân hay lịch sử chuyển động. Không đóng trang trong khi so sánh. Số đo mAP, precision và recall trong báo cáo Colab là của YOLO trên tập xác thực, không đồng nhất với kết quả kết hợp YOLO và MobileNetV2 của Studio.
+6. Studio ghép từng cặp khung theo IoU giảm dần, mỗi khung chỉ được dùng một lần và cần IoU ≥ 0,5. F1 vị trí tính các cặp ghép. F1 đúng khung và nhãn chỉ tính cặp đúng lớp. IoU trung bình tính cả vật bỏ sót với điểm 0. Phiên bản mới cần có ít nhất một dự đoán đúng, không giảm hai F1, IoU và số vật đúng của từng loại, đồng thời phải tăng F1 đúng nhãn hoặc IoU. Các kết quả do trình duyệt quản trị gửi về được đối chiếu với nhãn trên máy chủ. Nên kiểm tra riêng video quay tại hiện trường trước khi đưa vào sử dụng rộng rãi.
+7. Chọn **Phát hành cho mọi thiết bị** khi đạt yêu cầu. Các trang nhận dạng kiểm tra phiên bản khi mở trang, bắt đầu quét, trở lại trang và mỗi hai phút lúc quét. Trình duyệt kiểm tra SHA-256 và chạy thử ONNX trước khi thay phiên giữa hai lượt nhận dạng. Có thể dùng lại bản đã phát hành hoặc chọn **Về YOLO gốc**. Việc quay lại không thu hồi các tệp từng công khai. Để tiết kiệm dung lượng, xóa ứng viên không cần dùng. ZIP sao lưu chứa các tệp ONNX trong `detectors/` để lưu trữ, lệnh khôi phục chỉ nạp lại dữ liệu gán nhãn.
+
+### Huấn luyện thủ công trên máy riêng
 
 Phần này tách riêng khỏi nút huấn luyện lớp phân loại. Công cụ dùng [Ultralytics YOLO11](https://docs.ultralytics.com/models/yolo11/) với trọng số ban đầu `yolo11n.pt` và chỉ đọc ảnh, nhãn của các tập đã duyệt trong ZIP. Dùng một môi trường Python riêng có PyTorch phù hợp với GPU. Có thể thay `0` bằng `cpu` nếu cần.
 
 ```sh
-python -m pip install "ultralytics>=8.3,<9" "onnx>=1.16,<2"
+python -m pip install ultralytics==8.3.253 onnx==1.19.1 onnxruntime==1.23.2
 python scripts/train_detector.py SortLab.zip --device 0 --epochs 50 --output runs/trial1
 ```
 

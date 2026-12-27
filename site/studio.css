@@ -52,8 +52,19 @@ input:not([type=file]), select { background:white; color:var(--ink); font:inheri
 #versions article { border-top:1px solid var(--line); padding:1rem 0; }
 #versions article p { margin:.5rem 0; }
 #versions details { margin:.6rem 0 .9rem; }
-#notice[hidden] { display:none; }
-.brand .studio-link { color:var(--leaf); }
+.gpu { border-top:4px solid #276447; }
+.colab-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; }
+.colab-steps>div { border-radius:.8rem; padding:1rem; background:#f1f6f3; }
+.colab-steps small { font-size:.88rem; }
+.colab-link { display:inline-flex; align-items:center; min-height:44px; margin-top:1rem; text-decoration:none; font-weight:650; color:#154738; background:#dcf9b9; border:1px solid #a3ce7c; padding:.55rem .9rem; border-radius:.55rem; }
+#code-area { margin-top:.9rem; }
+#coverage { display:flex; gap:.4rem; flex-wrap:wrap; }
+#coverage span { border-left:5px solid var(--tint); border-radius:.4rem; padding:.32rem .5rem; background:#f1f4f3; font-size:.83rem; }
+#coverage .ready { background:#e4f6d1; }
+#detector-list article { border-top:1px solid var(--line); padding:1.2rem 0 .3rem; margin-top:1rem; }
+#detector-list p { margin:.45rem 0; }
+#detector-list .comparison { padding:.75rem; background:#f2f6fa; border-radius:.75rem; }
+@media(max-width:880px){ .colab-steps { grid-template-columns:1fr; } }
 @media(max-width:760px){
   .editor { grid-template-columns:1fr; }
   #library { max-height:9rem; }

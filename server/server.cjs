@@ -5,6 +5,7 @@ const {Worker}=require("node:worker_threads");
 const {Pool}=require("pg");
 const db=require("./store.cjs");
 const backup=require("./backup.cjs");
+const yolo=require("./yolo.cjs");
 
 async function read(req,max) {
   if (+req.headers["content-length"]>max) db.fail(413,"Tệp vượt giới hạn dung lượng.");
@@ -36,7 +37,7 @@ function fit(data) {
 
 function api(pool,adminHash,origin) {
   if (!/^[0-9a-f]{64}$/.test(adminHash||"") || !origin) throw Error("Configuration missing");
-  let training=false, exporting=false;
+  let training=false, exporting=false, receiving=false;
   const transaction=run=>db.tx(pool,run);
   async function route(req,res) {
     const url=new URL(req.url,"http://localhost");
@@ -53,9 +54,54 @@ function api(pool,adminHash,origin) {
     if(method==="OPTIONS"){res.writeHead(204).end();return;}
     if(method==="GET" && path==="/healthz") return {ok:true};
     if(method==="GET" && path==="/v1/model") return db.publicModel(pool);
+    if(method==="GET" && path==="/v1/detector") return yolo.active(pool);
     const token=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(req.headers.authorization||"");
-    if (!token || !timingSafeEqual(Buffer.from(db.sha(token[1])),Buffer.from(adminHash)))
+    const admin=Boolean(token && timingSafeEqual(Buffer.from(db.sha(token[1])),Buffer.from(adminHash)));
+    const binary=path.match(/^\/v1\/detectors\/(\d{1,9})\.onnx$/);
+    if(method==="GET" && binary) return yolo.binary(pool,Number(binary[1]),admin,res);
+    if(token && token[1].startsWith("slc_")){
+      const code=token[1];
+      if(method==="GET" && path==="/v1/colab/data"){
+        if(exporting)db.fail(409,"Đang xuất dữ liệu. Hãy thử lại.");
+        exporting=true;
+        try {return await transaction(async c=>backup(c,res,await yolo.dataset(c,code)));}
+        finally {exporting=false;}
+      }
+      if(method==="POST" && path==="/v1/colab/result"){
+        await yolo.grant(pool,code);
+        if(receiving)db.fail(409,"Đang nhận mô hình.");
+        receiving=true;
+        try {
+          const bytes=await read(req,20*1024*1024);
+          return await transaction(c=>yolo.receive(c,code,bytes,req.headers["x-sortlab-report"]));
+        } finally {receiving=false;}
+      }
+    }
+    if (!admin)
       db.fail(401,"Khóa quản trị không đúng.");
+    if(method==="POST" && path==="/v1/colab") return transaction(yolo.issue);
+    if(method==="DELETE" && path==="/v1/colab") {
+      await pool.query("DELETE FROM colab_session");
+      return {ok:true};
+    }
+    const review=path.match(/^\/v1\/detectors\/(\d{1,9})\/review$/);
+    if(review && method==="GET"){
+      const {items}=await yolo.validation(pool,Number(review[1]));
+      return items.map(({id,ms})=>({id,ms}));
+    }
+    if(review && method==="POST"){
+      const input=await body(req);
+      return transaction(c=>yolo.review(c,Number(review[1]),input));
+    }
+    if(method==="POST" && path==="/v1/detectors/publish"){
+      const input=await body(req);
+      return transaction(c=>yolo.publish(c,input));
+    }
+    if(binary && method==="DELETE"){
+      const removed=await db.one(pool,"DELETE FROM detectors WHERE version=$1 AND NOT released RETURNING version",[Number(binary[1])]);
+      if(!removed)db.fail(409,"Chỉ có thể xóa bản chưa phát hành.");
+      return removed;
+    }
     if(method==="GET" && path==="/v1/state") return transaction(db.state);
     if(method==="GET" && path==="/v1/backup"){
       if(exporting) db.fail(409,"Đang xuất dữ liệu.");

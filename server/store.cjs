@@ -9,8 +9,11 @@ const one = async (db,sql,params=[]) => (await db.query(sql,params)).rows[0];
 const rows = async (db,sql,params=[]) => (await db.query(sql,params)).rows;
 
 const schema = [
+  "CREATE TABLE IF NOT EXISTS detectors (version serial PRIMARY KEY, revision integer NOT NULL, parent integer NOT NULL, classifier integer NOT NULL, digest text NOT NULL, model bytea NOT NULL, report jsonb NOT NULL, review jsonb, released boolean DEFAULT false, created timestamptz DEFAULT now())",
+  "CREATE TABLE IF NOT EXISTS colab_session (id int PRIMARY KEY, digest text NOT NULL, revision integer NOT NULL, parent integer NOT NULL, classifier integer NOT NULL, created timestamptz DEFAULT now(), downloaded boolean DEFAULT false, candidate integer)",
   "CREATE TABLE IF NOT EXISTS studio (id integer PRIMARY KEY, revision integer NOT NULL DEFAULT 0, active integer NOT NULL DEFAULT 0, created timestamptz DEFAULT now())",
   "INSERT INTO studio (id) VALUES(1) ON CONFLICT DO NOTHING",
+  "ALTER TABLE studio ADD COLUMN IF NOT EXISTS detector integer NOT NULL DEFAULT 0",
   "CREATE TABLE IF NOT EXISTS sources (id text PRIMARY KEY, name text NOT NULL, mime text NOT NULL, media bytea NOT NULL, split text, created timestamptz DEFAULT now())",
   "CREATE TABLE IF NOT EXISTS frames (id text REFERENCES sources ON DELETE CASCADE, ms integer, jpeg bytea, boxes jsonb NOT NULL, approved boolean NOT NULL, rev integer NOT NULL, PRIMARY KEY(id,ms))",
   "CREATE TABLE IF NOT EXISTS models (version serial PRIMARY KEY, revision integer NOT NULL, parent integer NOT NULL, metrics jsonb NOT NULL, weights jsonb NOT NULL, released boolean DEFAULT false, created timestamptz DEFAULT now())"
@@ -35,7 +38,7 @@ async function lock(db) {
 }
 const bump = db => db.query("UPDATE studio SET revision=revision+1 WHERE id=1");
 async function used(db) {
-  return Number((await one(db,"SELECT coalesce((SELECT sum(octet_length(media)) FROM sources),0) + coalesce((SELECT sum(octet_length(jpeg)+pg_column_size(boxes)) FROM frames),0) AS bytes")).bytes);
+  return Number((await one(db,"SELECT coalesce((SELECT sum(octet_length(media)) FROM sources),0) + coalesce((SELECT sum(octet_length(jpeg)+pg_column_size(boxes)) FROM frames),0) + coalesce((SELECT sum(octet_length(model)) FROM detectors),0) AS bytes")).bytes);
 }
 async function capacity(db,bytes) {
   if (await used(db)+bytes>MAX_BYTES) fail(413,"Kho gần đầy. Hãy sao lưu rồi xóa bớt tệp.");
@@ -48,7 +51,9 @@ async function state(db) {
   const all = await rows(db,"SELECT id,ms,approved,rev,jsonb_array_length(boxes) AS count FROM frames ORDER BY ms");
   for (const {id,...frame} of all) byId.get(id)?.frames.push(frame);
   const models = await rows(db,"SELECT version,revision,parent,metrics,released,created FROM models ORDER BY version DESC");
-  return {...meta,files:[...byId.values()],models,used:await used(db),limit:MAX_BYTES};
+  const detectors=await rows(db,"SELECT version,revision,parent,classifier,digest,report,review,released,created FROM detectors ORDER BY version DESC");
+  const counts=await rows(db,"SELECT (b->>'label')::int AS label,count(DISTINCT id)::int AS sources FROM frames CROSS JOIN LATERAL jsonb_array_elements(boxes) b WHERE approved GROUP BY 1");
+  return {...meta,files:[...byId.values()],models,detectors,counts,used:await used(db),limit:MAX_BYTES};
 }
 
 function verifyMedia(mime,bytes) {
@@ -147,4 +152,4 @@ async function publish(db,{version,active}) {
   await db.query("UPDATE studio SET active=$1 WHERE id=1",[version]);
   return {version};
 }
-module.exports={init,check,fail,one,rows,tx,sha,catalog,lock,state,upload,saveFrame,remove,publicModel,trainInput,storeCandidate,publish};
+module.exports={init,check,fail,one,rows,tx,sha,catalog,lock,state,upload,saveFrame,remove,publicModel,trainInput,storeCandidate,publish,capacity};

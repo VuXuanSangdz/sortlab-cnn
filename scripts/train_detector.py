@@ -58,23 +58,36 @@ def train(args):
     spec, counts = unpack(args.archive, output / "dataset")
     model = YOLO("yolo11n.pt")
     model.train(data=str(spec), imgsz=416, epochs=args.epochs, batch=args.batch, seed=42,
-                project=str(output), name="fit", device=args.device, workers=2, patience=12)
+                project=str(output), name="fit", device=args.device, workers=2, patience=12,
+                plots=False, cache=False, amp=True, save_period=5, close_mosaic=5)
     best = YOLO(str(model.trainer.best))
+    if [best.names[i] for i in range(len(best.names))] != NAMES:
+        raise ValueError("Unexpected class order")
     validation = best.val(data=str(spec), imgsz=416, split="val", device=args.device,
                           project=str(output), name="validation")
     exported = best.export(format="onnx", imgsz=416, dynamic=False, opset=17, simplify=False, nms=False)
     graph = onnx.load(exported)
     onnx.checker.check_model(graph)
     dims = [dim.dim_value for dim in graph.graph.output[0].type.tensor_type.shape.dim]
-    if len(dims) != 3 or dims[:2] != [1, 11] or dims[2] < 1:
+    if dims != [1, 11, 3549]:
         raise ValueError("Incompatible output shape")
     candidate = output / "sortlab-detector.onnx"
-    shutil.copyfile(exported, candidate)
+    # Do not distribute training paths or the training configuration.
+    del graph.metadata_props[:]
+    onnx.helper.set_model_props(graph, {"sortlab_classes": json.dumps(NAMES, separators=(",", ":"))})
+    onnx.save_model(graph, str(candidate), save_as_external_data=False)
+    import numpy as np
+    import onnxruntime as ort
+    session = ort.InferenceSession(str(candidate), providers=["CPUExecutionProvider"])
+    probe = session.run(None, {session.get_inputs()[0].name: np.zeros((1, 3, 416, 416), dtype=np.float32)})
+    if len(probe) != 1 or list(probe[0].shape) != dims or not np.isfinite(probe[0]).all():
+        raise ValueError("ONNX inference failed")
     report = {"classes": NAMES, "counts": counts, "shape": dims, "mAP50": float(validation.box.map50),
               "mAP50_95": float(validation.box.map), "precision": float(validation.box.mp),
               "recall": float(validation.box.mr), "sha256": hashlib.sha256(candidate.read_bytes()).hexdigest()}
-    (output / "report.json").write_text(json.dumps(report, indent=2))
+    (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False))
     print(json.dumps(report, indent=2))
+    return candidate, report
 
 
 def stage(folder):

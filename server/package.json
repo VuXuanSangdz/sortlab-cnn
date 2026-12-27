@@ -2,9 +2,15 @@
   "name": "sortlab-training",
   "private": true,
   "version": "1.0.0",
-  "engines": { "node": ">=22" },
-  "scripts": { "test": "node --test test.cjs", "start": "node server.cjs" },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test.cjs yolo.test.cjs",
+    "start": "node server.cjs"
+  },
   "dependencies": {
+    "onnx-proto": "8.0.1",
     "pg": "8.23.1",
     "yazl": "3.3.1"
   },

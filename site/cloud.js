@@ -36,5 +36,5 @@ const SortCloud = (() => {
     } catch {render(true);}
     finally {clearTimeout(timeout); loading=false;}
   }
-  return {sync, get weights(){return current?.weights;}};
+  return {sync, get weights(){return current?.weights;}, get version(){return current?.version||0;}};
 })();

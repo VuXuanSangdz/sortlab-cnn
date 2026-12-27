@@ -43,7 +43,17 @@ window.addEventListener("beforeunload",e=>{
 async function request(path,method="GET",data,headers={},asBlob=false) {
   const body=data instanceof Blob?data:data===undefined?undefined:JSON.stringify(data);
   if(data!==undefined && !(data instanceof Blob)) headers["Content-Type"]="application/json";
-  const res=await fetch(sortlabAPI+path,{method,headers:{Authorization:"Bearer "+key,...headers},body,cache:"no-store",redirect:"error"});
+  const options={method,headers:{Authorization:"Bearer "+key,...headers},body,cache:"no-store",redirect:"error"};
+  let res;
+  // Sleeping free instances can return a gateway error without CORS headers.
+  // Only repeat idempotent reads, never a request that changes the dataset.
+  const waits=method==="GET" && path==="/state" ? [0,2500,5000,10000,15000,20000] : [0];
+  for (const delay of waits) {
+    if(delay)await new Promise(done=>setTimeout(done,delay));
+    try{res=await fetch(sortlabAPI+path,options);}
+    catch(e){if(delay===waits.at(-1))throw e;continue;}
+    if(![502,503,504].includes(res.status))break;
+  }
   if(!res.ok) {
     const info=await res.json().catch(()=>({}));
     throw Error(info.error || "Yêu cầu thất bại ("+res.status+").");
@@ -93,7 +103,7 @@ async function reload(){
     if(current) file=current;
     else release();
   }
-  summary(); library(); models(); timeline();
+  summary(); library(); models(); timeline(); renderDetectors();
 }
 $("filter").oninput=library;
 $("login").onsubmit=e=>{
@@ -376,7 +386,7 @@ $("suggest").onclick=()=>task(async()=>{
   if(boxes.length && !confirm("Thay các khung đang sửa bằng gợi ý AI? Bạn có thể hoàn tác."))return;
   msg("Đang tìm vật trong ảnh…");
   const classifier=await model("material-features-v1");
-  const detector=await model("detector");
+  const detector=await studioDetector();
   const candidates=await detectObjects({classifier,detector},canvas,detection.getContext("2d"),cropContext,()=>true);
   if(!candidates.length) return msg("AI chưa tìm thấy vật. Hãy tự vẽ khung.");
   remember();

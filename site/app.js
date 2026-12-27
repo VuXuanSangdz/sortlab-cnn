@@ -313,9 +313,19 @@ function loadModel() {
         }
         return ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
       }
-      const detector = await load("detector.onnx");
+      let detectorInfo=DetectorHub.desired;
+      let detector;
       try {
-        return { detector, classifier: await load("material-features-v1.onnx") };
+        detector=detectorInfo.version ? await DetectorHub.open(detectorInfo) : await load("detector.onnx");
+        detectorStatus(detectorInfo);
+      } catch (error) {
+        if (!detectorInfo.version) throw error;
+        detectorInfo=DetectorHub.base;
+        detector=await load("detector.onnx");
+        detectorStatus(detectorInfo," · Chưa tải được bản mới");
+      }
+      try {
+        return { detector, detectorInfo, classifier: await load("material-features-v1.onnx") };
       } catch (error) {
         await detector.release();
         throw error;
@@ -472,6 +482,7 @@ async function prepareAnalysis(source) {
     const session = await loadModel();
     if (active !== source) return;
     source.session = session;
+    updateDetector();
     byId("analysis-state").textContent = "CNN đã sẵn sàng · Đang chờ khung hình.";
     resetFrame();
   } catch (error) {
@@ -485,8 +496,40 @@ async function prepareAnalysis(source) {
 }
 byId("retry-analysis").addEventListener("click", () => prepareAnalysis(active));
 
+let swapping=false;
+function detectorStatus(info,detail=""){
+  byId("detector-status").textContent=(info.version?"YOLO v"+info.version:"YOLO gốc")+detail;
+}
+async function updateDetector(){
+  const session=active?.session;
+  if(swapping || !session)return;
+  const desired=DetectorHub.desired;
+  if(DetectorHub.same(desired,session.detectorInfo)) {detectorStatus(desired);return;}
+  swapping=true;
+  detectorStatus(session.detectorInfo," · Đang cập nhật");
+  try{
+    const next=await DetectorHub.open(desired);
+    // The current camera and inference loop keep running during download.
+    while(busy && active?.session===session) await new Promise(resolve=>setTimeout(resolve,20));
+    if(active?.session!==session || !DetectorHub.same(desired,DetectorHub.desired)){
+      await next.release();return;
+    }
+    const old=session.detector;
+    session.detector=next;
+    session.detectorInfo=desired;
+    detectorStatus(desired);
+    resetFrame();
+    await old.release();
+  }catch{
+    detectorStatus(session.detectorInfo," · Chưa tải được bản mới");
+  }finally{swapping=false;}
+}
 function syncSharedModel() {
   SortCloud.sync(() => { if (active?.session) resetFrame(); });
+  DetectorHub.check().then(info=>{
+    if(active?.session)updateDetector();
+    else detectorStatus(info);
+  }).catch(()=>{detectorStatus(active?.session?.detectorInfo||DetectorHub.desired," · Chưa đồng bộ");});
 }
 syncSharedModel();
 window.addEventListener("pageshow", e => { if (e.persisted) syncSharedModel(); });

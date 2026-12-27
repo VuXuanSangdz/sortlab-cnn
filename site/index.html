@@ -10,6 +10,7 @@
   <script defer src="assets/ort.wasm.min.js"></script>
   <script defer src="head.js"></script>
   <script defer src="cloud.js"></script>
+  <script defer src="detector.js"></script>
   <script defer src="vision.js"></script>
   <script defer src="tracking.js"></script>
   <script defer src="learning.js"></script>
@@ -85,7 +86,7 @@
           <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
         </div>
         <p id="example-status" role="status">Mẫu học được lưu trong trình duyệt trên thiết bị này.</p>
-        <p class="cloud-info"><span id="shared-model">Mô hình gốc</span> · <a href="studio.html">Gán nhãn và huấn luyện</a></p>
+        <p class="cloud-info"><span id="shared-model">Mô hình gốc</span> · <span id="detector-status">YOLO gốc</span> · <a href="studio.html">Gán nhãn và huấn luyện</a></p>
       </section>
 
       <section class="panel results" aria-labelledby="resultTitle">
